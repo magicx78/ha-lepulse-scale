@@ -1,0 +1,21 @@
+{
+  "domain": "lepulse_scale",
+  "name": "Lepulse Lescale F4",
+  "bluetooth": [
+    {
+      "connectable": true,
+      "manufacturer_id": 10412,
+      "service_uuid": "0000ffb0-0000-1000-8000-00805f9b34fb"
+    }
+  ],
+  "codeowners": ["@magicx78"],
+  "config_flow": true,
+  "dependencies": ["bluetooth_adapters"],
+  "documentation": "https://github.com/magicx78/ha-lepulse-scale",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/magicx78/ha-lepulse-scale/issues",
+  "loggers": ["bleak_retry_connector"],
+  "requirements": ["bleak-retry-connector>=3.5.0"],
+  "version": "0.1.0"
+}

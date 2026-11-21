@@ -1,0 +1,129 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "description": "Waage auswählen. Wird sie nicht angezeigt, kurz drauftreten, damit sie sendet.",
+        "data": {
+          "address": "Waage"
+        }
+      },
+      "bluetooth_confirm": {
+        "description": "{name} einrichten? Danach pro Nutzer der Waage eine Person anlegen."
+      }
+    },
+    "abort": {
+      "already_configured": "Gerät ist bereits eingerichtet",
+      "no_devices_found": "Keine Geräte gefunden",
+      "not_supported": "Dieses Gerät ist keine unterstützte Lescale F4."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "tolerance": "Toleranz für die Zuordnung",
+          "send_user_data": "Nutzerdaten an die Waage senden"
+        },
+        "data_description": {
+          "tolerance": "Eine Messung wird der Person mit dem nächstliegenden letzten Gewicht zugeordnet, wenn es innerhalb dieser Spanne liegt.",
+          "send_user_data": "Sendet Uhrzeit und Personenprofile wie die Hersteller-App (Protokoll teilweise rekonstruiert). Nötig für Impedanz und Puls."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "person": {
+      "initiate_flow": {
+        "user": "Person hinzufügen"
+      },
+      "entry_type": "Person",
+      "step": {
+        "user": {
+          "title": "Person hinzufügen",
+          "data": {
+            "name": "Name",
+            "height": "Größe",
+            "birth_year": "Geburtsjahr",
+            "sex": "Geschlecht",
+            "initial_weight": "Ungefähres Gewicht"
+          },
+          "data_description": {
+            "initial_weight": "Startwert für die Zuordnung; danach dient die letzte zugeordnete Messung als Referenz."
+          }
+        },
+        "reconfigure": {
+          "title": "Person bearbeiten",
+          "data": {
+            "name": "Name",
+            "height": "Größe",
+            "birth_year": "Geburtsjahr",
+            "sex": "Geschlecht",
+            "initial_weight": "Ungefähres Gewicht"
+          },
+          "data_description": {
+            "initial_weight": "Wird nur bis zur ersten Messung dieser Person verwendet."
+          }
+        }
+      },
+      "error": {
+        "name_required": "Bitte einen Namen eingeben.",
+        "name_exists": "Eine Person mit diesem Namen gibt es bereits."
+      },
+      "abort": {
+        "reconfigure_successful": "Die Änderung wurde gespeichert."
+      }
+    }
+  },
+  "selector": {
+    "sex": {
+      "options": {
+        "male": "Männlich",
+        "female": "Weiblich"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "weight": {
+        "name": "Gewicht"
+      },
+      "impedance": {
+        "name": "Impedanz"
+      },
+      "pulse": {
+        "name": "Puls"
+      },
+      "bmi": {
+        "name": "BMI"
+      },
+      "body_fat": {
+        "name": "Körperfett"
+      },
+      "fat_free_mass": {
+        "name": "Fettfreie Masse"
+      },
+      "body_water": {
+        "name": "Körperwasser"
+      },
+      "skeletal_muscle_mass": {
+        "name": "Skelettmuskelmasse"
+      },
+      "bone_mass": {
+        "name": "Knochenmasse"
+      },
+      "bmr": {
+        "name": "Grundumsatz"
+      },
+      "last_measurement": {
+        "name": "Letzte Messung"
+      },
+      "live_weight": {
+        "name": "Live-Gewicht"
+      },
+      "unassigned_weight": {
+        "name": "Letzte nicht zugeordnete Messung"
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.1.0 - 2026-11-21
+
+### Added
+
+* First version: Bluetooth discovery and config flow for the Lescale F4 (FI2016LB)
+* Frame codec (`protocol.py`) with checksum, live weight, result, history
+  records, acknowledgements and the vendor-app user frames `B1`/`B2`
+* Person profiles as config subentries; automatic assignment by closest
+  reference weight (tolerance ±8 kg, weigh-ins under 20 kg ignored)
+* Per-person sensors incl. BIA body composition estimates, restored after restart
+* Live weight and "last unassigned measurement" sensors on the scale device
+* Connection heuristic with wake-up detection, backoff and cooldown
+* Redacted diagnostics, English and German translations
+* CI: ruff, pytest (Python 3.13 and 3.14), hassfest, HACS validation

@@ -1,0 +1,137 @@
+"""Coordinator tests: assignment, history handling, persistence."""
+
+from __future__ import annotations
+
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.lepulse_scale import protocol
+from custom_components.lepulse_scale.coordinator import LepulseScaleCoordinator
+
+NOW = 1_780_000_000.0  # 2026-05-28
+
+
+def reading(
+    kg: float, *, impedance: int | None = None, history: bool = False, ts: int | None = None
+) -> protocol.Reading:
+    return protocol.Reading(
+        seq=1,
+        status=0,
+        grams=round(kg * 1000),
+        pulse=70 if impedance else None,
+        impedance=impedance,
+        timestamp=ts,
+        history=history,
+    )
+
+
+async def make(hass: HomeAssistant, entry: MockConfigEntry) -> LepulseScaleCoordinator:
+    entry.add_to_hass(hass)
+    coordinator = LepulseScaleCoordinator(hass, entry)
+    await coordinator._async_setup()
+    return coordinator
+
+
+def ids(coordinator: LepulseScaleCoordinator) -> dict[str, str]:
+    return {p.name: p.person_id for p in coordinator.profiles}
+
+
+async def test_household_assignment(hass: HomeAssistant, mock_entry: MockConfigEntry) -> None:
+    coordinator = await make(hass, mock_entry)
+    people = ids(coordinator)
+
+    first = coordinator.async_handle_reading(reading(91.2, impedance=480), now=NOW)
+    assert first is not None
+    assert first.person_id == people["Alex"]
+    assert first.bmi == 26.6
+    assert first.body is not None
+    assert first.body["body_fat_percent"] > 0
+
+    second = coordinator.async_handle_reading(reading(59.4), now=NOW + 60)
+    assert second.person_id == people["Sam"]
+    assert second.body is None  # no impedance
+
+    assert coordinator.data.measurements[people["Alex"]].weight_kg == 91.2
+    assert coordinator.data.measurements[people["Sam"]].weight_kg == 59.4
+
+
+async def test_drift_over_weeks(hass: HomeAssistant, mock_entry: MockConfigEntry) -> None:
+    coordinator = await make(hass, mock_entry)
+    people = ids(coordinator)
+    weight = 90.0
+    for week in range(16):
+        weight += 0.6  # Alex gains ~10 kg over four months
+        m = coordinator.async_handle_reading(reading(weight), now=NOW + week * 604_800)
+        assert m.person_id == people["Alex"]
+    sam = coordinator.async_handle_reading(reading(61.0), now=NOW + 20 * 604_800)
+    assert sam.person_id == people["Sam"]
+
+
+async def test_outlier_goes_to_unassigned(hass: HomeAssistant, mock_entry: MockConfigEntry) -> None:
+    coordinator = await make(hass, mock_entry)
+    m = coordinator.async_handle_reading(reading(120.0), now=NOW)
+    assert m.person_id is None
+    assert coordinator.data.unassigned is m
+    assert m.body is None
+    assert coordinator.data.measurements == {}
+
+
+async def test_light_objects_are_ignored(hass: HomeAssistant, mock_entry: MockConfigEntry) -> None:
+    coordinator = await make(hass, mock_entry)
+    assert coordinator.async_handle_reading(reading(7.8), now=NOW) is None
+    assert coordinator.data.unassigned is None
+    assert coordinator.data.measurements == {}
+
+
+async def test_history_only_if_newer(hass: HomeAssistant, mock_entry: MockConfigEntry) -> None:
+    coordinator = await make(hass, mock_entry)
+    people = ids(coordinator)
+    coordinator.async_handle_reading(reading(90.5), now=NOW)
+
+    old = coordinator.async_handle_reading(
+        reading(89.0, history=True, ts=int(NOW) - 86_400), now=NOW + 10
+    )
+    assert old is None
+    assert coordinator.data.measurements[people["Alex"]].weight_kg == 90.5
+
+    newer = coordinator.async_handle_reading(
+        reading(90.1, impedance=470, history=True, ts=int(NOW) + 5), now=NOW + 10
+    )
+    assert newer is not None
+    assert newer.history
+    assert newer.timestamp == NOW + 5
+
+
+async def test_history_with_unset_clock_uses_now(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    m = coordinator.async_handle_reading(reading(60.2, history=True, ts=1000), now=NOW)
+    assert m.timestamp == NOW
+
+
+async def test_persistence(hass: HomeAssistant, mock_entry: MockConfigEntry) -> None:
+    coordinator = await make(hass, mock_entry)
+    coordinator.async_handle_reading(reading(91.0, impedance=480), now=NOW)
+    coordinator.async_handle_reading(reading(130.0), now=NOW)
+    await coordinator._store.async_save(coordinator._stored_payload())
+
+    restored = LepulseScaleCoordinator(hass, mock_entry)
+    await restored._async_setup()
+    alex = ids(restored)["Alex"]
+    assert restored.data.measurements[alex].weight_kg == 91.0
+    assert restored.data.measurements[alex].body is not None
+    assert restored.data.unassigned.weight_kg == 130.0
+
+
+async def test_user_data(hass: HomeAssistant, mock_entry: MockConfigEntry) -> None:
+    coordinator = await make(hass, mock_entry)
+    data = coordinator._user_data()
+    assert data is not None
+    assert len(data.all_users) == 2
+    assert data.all_users[0].weight_kg == 90.0  # profile start weight
+    coordinator.async_handle_reading(reading(59.0), now=NOW)
+    assert coordinator._user_data().current.height_cm == 165  # last weighed: Sam
+
+    hass.config_entries.async_update_entry(mock_entry, options={"send_user_data": False})
+    assert coordinator._user_data() is None

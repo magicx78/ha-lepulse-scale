@@ -1,0 +1,146 @@
+"""BLE session tests with a fake bleak client."""
+
+from __future__ import annotations
+
+import asyncio
+from unittest.mock import AsyncMock, patch
+
+from bleak.backends.device import BLEDevice
+from bleak.exc import BleakError
+import pytest
+
+from custom_components.lepulse_scale import api, protocol
+from custom_components.lepulse_scale.const import (
+    CHAR_LIVE_UUID,
+    CHAR_RESULT_UUID,
+    CHAR_WRITE_UUID,
+)
+
+from .test_protocol import A1, A2_EMPTY, A2_SETTLING, A3_FULL, A4
+
+DEVICE = BLEDevice("AA:BB:CC:DD:EE:FF", "F4", None)
+
+
+class FakeClient:
+    """Feeds scripted frames to the notify handler."""
+
+    def __init__(self, script: list[bytes], *, delay: float = 0.0) -> None:
+        self.script = script
+        self.delay = delay
+        self.written: list[bytes] = []
+        self.handlers: dict[str, object] = {}
+        self.disconnected = False
+
+    async def start_notify(self, uuid: str, handler) -> None:
+        self.handlers[uuid] = handler
+        if uuid == CHAR_LIVE_UUID:
+            asyncio.get_running_loop().create_task(self._play())
+
+    async def _play(self) -> None:
+        for frame in self.script:
+            await asyncio.sleep(self.delay)
+            uuid = CHAR_LIVE_UUID if frame[3] == 0xA2 else CHAR_RESULT_UUID
+            self.handlers[uuid](None, bytearray(frame))
+
+    async def write_gatt_char(self, uuid: str, data: bytes, response: bool) -> None:
+        assert uuid == CHAR_WRITE_UUID
+        assert response is True
+        self.written.append(bytes(data))
+
+    async def disconnect(self) -> None:
+        self.disconnected = True
+
+
+def user_data() -> api.UserData:
+    alex = protocol.ScaleUser(185, 45, True, 90.0)
+    sam = protocol.ScaleUser(165, 40, False, 60.0)
+    return api.UserData(current=alex, all_users=[alex, sam])
+
+
+async def run(client: FakeClient, data: api.UserData | None = None):
+    live: list[protocol.LiveWeight] = []
+    readings: list[protocol.Reading] = []
+    with (
+        patch.object(api, "establish_connection", AsyncMock(return_value=client)),
+        patch.object(api, "RESULT_GRACE", 0.05),
+        patch.object(api, "IDLE_TIMEOUT", 0.3),
+    ):
+        result = await api.LepulseScaleClient(DEVICE.address).async_run_session(
+            DEVICE, user_data=data, on_live=live.append, on_reading=readings.append
+        )
+    return result, live, readings
+
+
+async def test_full_session_acks_and_user_frames() -> None:
+    corrupt = A3_FULL[:19] + bytes(((A3_FULL[19] + 1) & 0x1F,))
+    client = FakeClient([A1, A4, A4, A2_SETTLING, corrupt, A3_FULL, A3_FULL])
+    result, live, readings = await run(client, user_data())
+
+    types = [frame[3] for frame in client.written]
+    # ack A1, B1, B2, ack A4, ack A4 (retransmission), ack A3, ack A3 (retransmission)
+    assert types == [0xB0, 0xB1, 0xB2, 0xB0, 0xB0, 0xB0, 0xB0]
+    assert [frame[0] for frame in client.written] == list(range(7))
+    assert client.written[0][4] == 0  # acks A1 seq 0
+    assert client.written[3][4] == 1  # acks A4 seq 1
+    assert all(protocol.is_valid(frame) for frame in client.written)
+    assert client.written[2][4] == 2  # two users in B2
+
+    assert [r.history for r in readings] == [True, False]
+    assert readings[1].impedance == 512
+    assert live[0].grams == 75000
+    assert result.saw_weight
+    assert result.got_result
+    assert result.bad_frames == 1
+    assert result.end_reason == "complete"
+    assert client.disconnected
+
+
+async def test_session_without_user_data_only_acks() -> None:
+    client = FakeClient([A1, A2_SETTLING, A3_FULL])
+    result, _, _ = await run(client, None)
+    assert [frame[3] for frame in client.written] == [0xB0, 0xB0]
+    assert result.got_result
+
+
+async def test_idle_session_ends() -> None:
+    client = FakeClient([A1, A2_EMPTY])
+    result, live, readings = await run(client, None)
+    assert result.end_reason == "idle"
+    assert not result.saw_weight
+    assert readings == []
+    assert live[0].grams == 0
+
+
+async def test_scale_disconnect_ends_session() -> None:
+    client = FakeClient([A1])
+    live: list = []
+    captured = {}
+
+    async def fake_connect(*args, **kwargs):
+        captured["cb"] = kwargs["disconnected_callback"]
+        return client
+
+    with patch.object(api, "establish_connection", fake_connect):
+        task = asyncio.create_task(
+            api.LepulseScaleClient(DEVICE.address).async_run_session(
+                DEVICE, user_data=None, on_live=live.append, on_reading=live.append
+            )
+        )
+        await asyncio.sleep(0.05)
+        captured["cb"](client)
+        result = await task
+    assert result.end_reason == "disconnected_by_scale"
+
+
+async def test_connect_failure_raises() -> None:
+    with (
+        patch.object(api, "establish_connection", AsyncMock(side_effect=BleakError("x"))),
+        pytest.raises(api.ScaleConnectionError),
+    ):
+        await api.LepulseScaleClient(DEVICE.address).async_run_session(
+            DEVICE, user_data=None, on_live=print, on_reading=print
+        )
+
+
+def test_utc_offset_is_int() -> None:
+    assert isinstance(api.utc_offset_minutes(), int)

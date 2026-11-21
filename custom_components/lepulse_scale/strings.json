@@ -1,0 +1,129 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "description": "Choose the scale. Step on it briefly so it advertises if it is not listed.",
+        "data": {
+          "address": "Scale"
+        }
+      },
+      "bluetooth_confirm": {
+        "description": "Set up {name}? Afterwards add one person per user of the scale."
+      }
+    },
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]",
+      "not_supported": "This device is not a supported Lescale F4."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "tolerance": "Matching tolerance",
+          "send_user_data": "Send user data to the scale"
+        },
+        "data_description": {
+          "tolerance": "A weigh-in is assigned to the person whose last weight is closest, if it is within this range.",
+          "send_user_data": "Sends clock and person profiles to the scale like the vendor app (protocol partly reverse engineered). Needed for impedance and pulse."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "person": {
+      "initiate_flow": {
+        "user": "Add person"
+      },
+      "entry_type": "Person",
+      "step": {
+        "user": {
+          "title": "Add person",
+          "data": {
+            "name": "Name",
+            "height": "Height",
+            "birth_year": "Year of birth",
+            "sex": "Sex",
+            "initial_weight": "Approximate weight"
+          },
+          "data_description": {
+            "initial_weight": "Starting reference for assigning weigh-ins; afterwards the last assigned weigh-in is used."
+          }
+        },
+        "reconfigure": {
+          "title": "Edit person",
+          "data": {
+            "name": "Name",
+            "height": "Height",
+            "birth_year": "Year of birth",
+            "sex": "Sex",
+            "initial_weight": "Approximate weight"
+          },
+          "data_description": {
+            "initial_weight": "Only used until the first weigh-in of this person."
+          }
+        }
+      },
+      "error": {
+        "name_required": "Please enter a name.",
+        "name_exists": "A person with this name already exists."
+      },
+      "abort": {
+        "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]"
+      }
+    }
+  },
+  "selector": {
+    "sex": {
+      "options": {
+        "male": "Male",
+        "female": "Female"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "weight": {
+        "name": "Weight"
+      },
+      "impedance": {
+        "name": "Impedance"
+      },
+      "pulse": {
+        "name": "Pulse"
+      },
+      "bmi": {
+        "name": "BMI"
+      },
+      "body_fat": {
+        "name": "Body fat"
+      },
+      "fat_free_mass": {
+        "name": "Fat-free mass"
+      },
+      "body_water": {
+        "name": "Body water"
+      },
+      "skeletal_muscle_mass": {
+        "name": "Skeletal muscle mass"
+      },
+      "bone_mass": {
+        "name": "Bone mass"
+      },
+      "bmr": {
+        "name": "Basal metabolic rate"
+      },
+      "last_measurement": {
+        "name": "Last measurement"
+      },
+      "live_weight": {
+        "name": "Live weight"
+      },
+      "unassigned_weight": {
+        "name": "Last unassigned measurement"
+      }
+    }
+  }
+}

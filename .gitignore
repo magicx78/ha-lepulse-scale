@@ -1,0 +1,10 @@
+# Raw captures contain personal health data - never commit
+research/
+*.btsnoop
+btsnoop_hci.log
+.venv*/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage

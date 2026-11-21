@@ -1,0 +1,5 @@
+pytest-homeassistant-custom-component
+ruff==0.17.6
+aiousbwatcher
+pyserial
+serialx
