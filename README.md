@@ -1,119 +1,156 @@
-# Lepulse Lescale F4 for Home Assistant
+<p align="center">
+  <img src="docs/images/readme-banner.svg" alt="Lescale F4 – Deine Waage. Dein Home Assistant." width="100%">
+</p>
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
+<p align="center">
+  <strong>Deine Bluetooth-Waage – direkt in Home Assistant.</strong><br>
+  Eine lokale Community-Integration für die Lepulse Lescale F4, ganz ohne Cloud.
+</p>
 
-Local Bluetooth integration for the **Lepulse Lescale F4** body scale (ICOMON
-model FI2016LB, Fitdays app family). No cloud, works with local adapters and
-ESPHome Bluetooth proxies.
+<p align="center">
+  <a href="https://github.com/magicx78/ha-lepulse-scale/releases/latest"><img src="https://img.shields.io/github/v/release/magicx78/ha-lepulse-scale?label=RELEASE&amp;color=aaff00&amp;labelColor=060412" alt="Aktueller Release"></a>
+  <a href="https://github.com/magicx78/ha-lepulse-scale"><img src="https://img.shields.io/badge/HACS-CUSTOM-aaff00?labelColor=060412" alt="HACS Custom Repository"></a>
+  <a href="https://github.com/magicx78/ha-lepulse-scale/actions/workflows/tests.yaml"><img src="https://img.shields.io/github/actions/workflow/status/magicx78/ha-lepulse-scale/tests.yaml?branch=main&amp;label=TESTS&amp;labelColor=060412&amp;color=00ffaa" alt="Tests"></a>
+  <a href="https://github.com/magicx78/ha-lepulse-scale/issues"><img src="https://img.shields.io/badge/COMMUNITY-WELCOME-ff0088?labelColor=060412" alt="Community willkommen"></a>
+</p>
 
-*Deutsch weiter unten.*
+<p align="center">
+  <a href="#01--auf-einen-blick">Übersicht</a> ·
+  <a href="#03--installation">Installation</a> ·
+  <a href="#04--projektstand">Projektstand</a> ·
+  <a href="#05--mitmachen">Mitmachen</a> ·
+  <a href="docs/PROTOCOL.md">Protokoll</a>
+</p>
+
+---
+
+> [!IMPORTANT]
+> **Wir lernen noch – und freuen uns über Hilfe!** Wir sind Anfänger und entwickeln dieses Projekt mit viel Neugier, Ausprobieren und Unterstützung durch KI: eben **Vibe Coding**. Das Projekt wächst aktiv weiter. Fehler, Verbesserungsideen, Code-Reviews und freundliche Hinweise sind ausdrücklich willkommen.
+
+## `01 /` Auf einen Blick
+
+**Lescale F4** verbindet die Körperwaage **Lepulse Lescale F4** (ICOMON-Modell FI2016LB, App-Familie Fitdays) lokal per **Bluetooth** mit Home Assistant. Es reicht ein Bluetooth-Adapter am Home-Assistant-Rechner oder ein **ESPHome-Bluetooth-Proxy** in Reichweite der Waage. Eine Cloud oder ein Hersteller-Konto braucht es nicht.
+
+| | Was dich erwartet |
+| :--- | :--- |
+| 📡 **Automatische Erkennung** | Home Assistant findet die Waage selbst (Dienst `FFB0`, Hersteller-ID `0x28AC`), auch über ESPHome-Proxys. |
+| ⚖️ **Gewicht & Körperwerte** | Gewicht, BMI, Körperfett, Körperwasser, Skelettmuskelmasse, Knochenmasse, fettfreie Masse, Grundumsatz, Puls und Impedanz. |
+| 👨‍👩‍👧 **Mehrere Personen** | Jede Person ist ein eigenes Profil mit Name, Größe, Geburtsjahr, Geschlecht und ungefährem Gewicht. |
+| 🎯 **Automatische Zuordnung** | Jede Messung landet ohne Rückfrage bei der Person, deren Referenzgewicht am nächsten liegt. |
+| ❔ **Nicht zugeordnete Messungen** | Passt eine Messung zu niemandem, erscheint sie im Sensor „Letzte nicht zugeordnete Messung“. |
+| ⏱️ **Live-Gewicht** | Der Sensor „Live-Gewicht“ zeigt den Wert, während jemand auf der Waage steht. |
+| 💾 **Nichts geht verloren** | Werte überstehen Neustarts; in der Waage gespeicherte Messungen werden beim nächsten Verbinden nachgeholt. |
+| 🔒 **Lokal** | Alle Daten bleiben bei dir. Die Diagnose-Daten sind geschwärzt. |
+
+> [!WARNING]
+> **Die Fitdays-App muss geschlossen sein.** Solange die Hersteller-App mit der Waage verbunden ist, hält sie die Bluetooth-Verbindung, und die Waage ist für Home Assistant unsichtbar. Schließe die App (auch im Hintergrund), bevor du dich wiegst.
+
+## `02 /` Eine Waage. Die ganze Familie.
+
+### 👨‍👩‍👧 Personen und Zuordnung
+
+Personen legst du als Unter-Einträge der Waage an (*Person hinzufügen*). Jede Messung wird der Person mit dem kleinsten Abstand zu ihrem Referenzgewicht zugeordnet. Referenz ist die letzte zugeordnete Messung, bei der allerersten das ungefähre Gewicht aus dem Profil. So folgt die Zuordnung auch langsamen Gewichtsänderungen.
+
+**Beispiel:** Person A wiegt etwa 80 kg, Person B etwa 60 kg. Eine Messung mit 78,4 kg geht an Person A, eine mit 61,2 kg an Person B.
+
+- Die **Toleranz** (Standard ±8 kg) ist nur ein Sicherheitsnetz. Liegt eine Messung außerhalb, landet sie bei *Letzte nicht zugeordnete Messung*.
+- Messungen **unter 20 kg** (Gegenstände, Haustiere) werden ignoriert.
+
+### ⚖️ Sensoren je Person
+
+Gewicht, Impedanz, Puls, BMI, Körperfett, fettfreie Masse, Körperwasser, Skelettmuskelmasse, Knochenmasse, Grundumsatz und der Zeitpunkt der letzten Messung. Hat eine Messung keine Impedanz (zum Beispiel weil man zu früh abgestiegen ist), werden Gewicht und BMI trotzdem aktualisiert; die übrigen Körperwerte bleiben auf der letzten Messung mit Impedanz stehen. Wann sie gemessen wurden, zeigt das Attribut `body_measured_at`.
+
+Am Gerät der Waage selbst gibt es zusätzlich **Live-Gewicht** und **Letzte nicht zugeordnete Messung**.
+
+> [!CAUTION]
+> **Körperwerte sind Schätzungen, keine medizinischen Werte.** Sie beruhen auf veröffentlichten BIA-Formeln (Sun et al. 2003, Janssen et al. 2000, Katch-McArdle; Knochenmasse als 5 % der fettfreien Masse), die für eine Hand-Fuß-Messung entwickelt wurden. Die F4 misst Fuß-Fuß. Die Werte weichen von der Fitdays-App ab und ersetzen keine ärztliche Untersuchung.
+
+### 📶 Verbindungsstrategie
+
+Die Waage sendet auch im Ruhezustand. Darum verbindet sich die Integration nicht bei jedem Signal:
+
+1. **Aufwachen:** Nach mindestens 30 s Funkstille wird sofort verbunden (höchstens alle 10 s).
+2. **Nachsehen:** Solange die Waage sichtbar ist, alle 30 s. Nach Verbindungen, bei denen niemand auf der Waage stand, wächst die Pause bis auf 10 min; sobald wieder Gewicht kommt, sind es wieder 30 s.
+3. **Pause:** 120 s nach einer fertigen Messung.
+4. **Sitzung:** Jede Nachricht der Waage wird bestätigt, und die Nutzerdaten werden gesendet. Die Sitzung endet 3 s nach dem Ergebnis, nach 20 s ohne Gewicht oder spätestens nach 90 s.
+
+Messungen während einer Pause gehen nicht verloren: Die Waage speichert sie und liefert sie bei der nächsten Verbindung nach.
+
+### 🔬 Protokoll
+
+Das Bluetooth-Protokoll wurde aus einem Mitschnitt der Hersteller-App mit einer echten Waage rekonstruiert. Was belegt, was abgeleitet und was noch offen ist, steht in [docs/PROTOCOL.md](docs/PROTOCOL.md).
+
+## `03 /` Installation
+
+**Voraussetzungen**
+
+- Home Assistant **2026.2.0 oder neuer**
+- Ein Bluetooth-Adapter, den Home Assistant nutzen kann, oder ein **ESPHome-Bluetooth-Proxy** mit aktiven Verbindungen in Reichweite der Waage – die Integration muss sich mit der Waage verbinden, das Gewicht steht nicht im Funksignal
+- Eine Lepulse Lescale F4 (FI2016LB)
+
+### Über HACS
+
+[![Repository in HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=magicx78&repository=ha-lepulse-scale&category=integration)
+
+1. Öffne den Button oder füge `https://github.com/magicx78/ha-lepulse-scale` in HACS unter **Benutzerdefinierte Repositories** als Integration hinzu.
+2. Suche nach **Lepulse Lescale F4** und installiere die Integration.
+3. Starte Home Assistant neu.
+
+### Von Hand
+
+Kopiere `custom_components/lepulse_scale` nach `config/custom_components/` und starte Home Assistant neu.
+
+### Einrichten
+
+1. Kurz auf die Waage treten, damit sie sendet.
+2. Unter **Einstellungen → Geräte & Dienste** die gefundene Waage bestätigen.
+3. Für jeden Nutzer der Waage **Person hinzufügen**.
+
+**Optionen**
+
+- **Toleranz für die Zuordnung** (Standard 8 kg, einstellbar von 0,5 bis 20 kg)
+- **Nutzerdaten an die Waage senden** (Standard an): sendet Uhrzeit und Personenprofile wie die Hersteller-App. Wahrscheinlich nötig für Impedanz und Puls; dieser Teil des Protokolls ist nur teilweise rekonstruiert.
+
+## `04 /` Projektstand
+
+> [!NOTE]
+> **Frühe Version (0.1.x).** Die Integration ist jung, und einige Teile des Protokolls sind noch nicht ganz verstanden.
+
+**Bereits umgesetzt:** Bluetooth-Erkennung und Einrichtungsdialog, Personenprofile mit automatischer Zuordnung, Sensoren je Person mit Wiederherstellung nach Neustart, Live-Gewicht, nicht zugeordnete Messungen, Übernahme gespeicherter Messungen, geschwärzte Diagnose, deutsche und englische Übersetzung.
+
+**Offene Fragen:** Liefert die Waage Impedanz auch ohne die Nutzerdaten der App? Was bedeuten einige feste Bytes im Protokoll? Nutzt die Waage die Personenliste für eine eigene Erkennung? Details stehen in [docs/PROTOCOL.md](docs/PROTOCOL.md#open-questions).
+
+➡️ [Änderungsprotokoll](CHANGELOG.md) · [Releases](https://github.com/magicx78/ha-lepulse-scale/releases)
+
+## `05 /` Mitmachen
+
+**Du hast eine Lescale F4 oder eine verwandte ICOMON-Waage – oder möchtest mit uns lernen?** Wir freuen uns über Unterstützung jeder Art.
+
+- 🐛 **Fehler gefunden?** [Erstelle ein Issue](https://github.com/magicx78/ha-lepulse-scale/issues/new) und beschreibe, was passiert ist.
+- 💡 **Eine Idee oder Verbesserung?** Teile sie in einem [Issue](https://github.com/magicx78/ha-lepulse-scale/issues).
+- 🔧 **Du möchtest Code oder Dokumentation beitragen?** Ein [Pull Request](https://github.com/magicx78/ha-lepulse-scale/pulls) ist willkommen.
+- 🧪 **Du testest mit einer anderen Waage?** Deine Erfahrungen helfen uns, das Protokoll besser zu verstehen. Bitte teile dabei keine echten Gesundheitsdaten.
+
+Wir sind keine Profis und behaupten auch nicht, dass schon alles perfekt ist. Wir lernen mit jedem Beitrag dazu und freuen uns über einen respektvollen Austausch. 💚
+
+### Danksagung
+
+Die Protokoll-Fakten stammen aus einem HCI-Mitschnitt der Hersteller-App und wurden mit den öffentlichen Beschreibungen verwandter ICOMON-Waagen in [openScale](https://github.com/oliexdev/openScale) (`RunstarR6Handler.kt`) und [ble-scale-sync](https://github.com/KristianP26/ble-scale-sync) (`robi-s9.ts`) verglichen. Beide stehen unter GPL-3.0; Code wurde daraus nicht übernommen. Dieses Projekt steht unter der MIT-Lizenz.
+
+## `06 /` Links
+
+| | |
+| :--- | :--- |
+| 🔬 **Protokoll** | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
+| 📝 **Was sich geändert hat** | [CHANGELOG.md](CHANGELOG.md) |
+| 🐛 **Fehler & Ideen** | [GitHub Issues](https://github.com/magicx78/ha-lepulse-scale/issues) |
+| 📦 **Versionen** | [GitHub Releases](https://github.com/magicx78/ha-lepulse-scale/releases) |
+| ⚖️ **Lizenz** | [LICENSE](LICENSE) |
 
 ## English
 
-### Features
+Local Bluetooth integration for the **Lepulse Lescale F4** body scale (ICOMON FI2016LB, Fitdays app family), via a local adapter or ESPHome Bluetooth proxies, no cloud. It provides weight and estimated body composition per person. Every weigh-in is assigned automatically to the person with the closest reference weight (tolerance ±8 kg, weigh-ins under 20 kg ignored); others go to *Last unassigned measurement*. **Close the Fitdays app** before weighing, otherwise it holds the connection and the scale is invisible to Home Assistant. Body values are estimates from published BIA equations, not medical data. Install via HACS as a custom repository (category *Integration*), then add one person per user. Protocol details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
-* Automatic discovery (service `FFB0` + manufacturer id `0x28AC`)
-* Persons as sub-entries (name, height, year of birth, sex, approximate weight)
-* Every weigh-in is assigned automatically to the person with the closest
-  reference weight (last assigned weigh-in, or the approximate weight from the
-  profile for the first one). Tolerance (default ±8 kg) is a safety net only;
-  outside of it the weigh-in goes to *Last unassigned measurement*. Weigh-ins
-  below 20 kg (objects, pets) are ignored.
-* Per person: weight, impedance, pulse, BMI, body fat, fat-free mass, body
-  water, skeletal muscle mass, bone mass, basal metabolic rate, time of last
-  measurement. Values survive restarts. If a weigh-in has no impedance (stepped
-  off too early), the body values of the last weigh-in with impedance are kept
-  (attribute `body_measured_at`).
-* Weigh-ins stored in the scale while HA was not connected are imported if they
-  are newer than the last known measurement.
+---
 
-**Body composition is an approximation.** It uses published BIA equations
-(Sun et al. 2003, Janssen et al. 2000, Katch-McArdle; bone mass as 5 % of
-fat-free mass) that were developed for hand-to-foot measurement. The F4
-measures foot-to-foot. Values will differ from the Fitdays app and are not
-medical data.
-
-### Installation
-
-* Manual: copy `custom_components/lepulse_scale` into your HA `config/custom_components/`
-  folder and restart Home Assistant.
-* HACS (later): add this repository as a custom repository (category
-  *Integration*).
-
-Then: *Settings → Devices & services*, confirm the discovered scale and add
-one person per user (*Add person*).
-
-### Options
-
-* **Matching tolerance** (default 8 kg)
-* **Send user data to the scale** (default on): sends clock + profiles like the
-  vendor app (frames `B1`/`B2`, partly reverse engineered, see
-  [docs/PROTOCOL.md](docs/PROTOCOL.md)). Probably needed for impedance and pulse.
-
-### Connection strategy
-
-The scale keeps advertising even when idle, so the integration does not
-connect on every advertisement:
-
-1. **Wake-up:** an advertisement after ≥ 30 s of silence connects immediately
-   (at most once every 10 s).
-2. **Probe:** while the scale is visible, it connects every 30 s. After a
-   connection with nobody on the scale the interval doubles up to 10 min. It
-   resets to 30 s once weight was seen.
-3. **Cooldown:** 120 s after a completed weigh-in.
-4. **Session:** subscribe, acknowledge every frame, send user data. The session
-   ends 3 s after the result, after 20 s without weight, or after 90 s at most.
-
-Weigh-ins that happen during a backoff are not lost: the scale stores them and
-replays them on the next connection.
-
-### Credits
-
-Protocol facts were found with an HCI capture of the vendor app and compared
-with the public descriptions of related ICOMON scales in
-[openScale](https://github.com/oliexdev/openScale) (`RunstarR6Handler.kt`) and
-[ble-scale-sync](https://github.com/KristianP26/ble-scale-sync) (`robi-s9.ts`).
-Both are GPL-3.0; no code was taken from them. This project is MIT licensed.
-
-## Deutsch
-
-### Funktionen
-
-* Automatische Erkennung per Bluetooth (auch über ESPHome-Proxys)
-* Personen als Unter-Einträge: Name, Größe, Geburtsjahr, Geschlecht,
-  ungefähres Gewicht
-* Jede Messung wird ohne Rückfrage der Person mit dem kleinsten Abstand zur
-  Referenz zugeordnet. Referenz ist die letzte zugeordnete Messung, bei der
-  allerersten das ungefähre Gewicht aus dem Profil. So folgt die Zuordnung auch
-  langsamen Gewichtsänderungen. Die Toleranz (Standard ±8 kg) ist nur ein
-  Sicherheitsnetz; außerhalb landet die Messung in *Letzte nicht zugeordnete
-  Messung*. Messungen unter 20 kg (Gegenstände, Tiere) werden ignoriert.
-* Pro Person: Gewicht, Impedanz, Puls, BMI, Körperfett, fettfreie Masse,
-  Körperwasser, Skelettmuskelmasse, Knochenmasse, Grundumsatz, Zeitpunkt der
-  letzten Messung. Die Werte überstehen Neustarts. Hat eine Messung keine
-  Impedanz (zu früh abgestiegen), bleiben die Körperwerte der letzten Messung
-  mit Impedanz stehen (Attribut `body_measured_at`).
-* In der Waage gespeicherte Altmessungen werden übernommen, wenn sie neuer als
-  die letzte bekannte sind.
-
-**Körperwerte sind Näherungen.** Sie beruhen auf veröffentlichten
-BIA-Formeln für Hand-Fuß-Messung, die Waage misst Fuß-Fuß. Die Werte weichen
-von der Fitdays-App ab und sind keine medizinischen Daten.
-
-### Installation
-
-* Von Hand: `custom_components/lepulse_scale` nach `config/custom_components/`
-  kopieren und Home Assistant neu starten.
-* HACS (später): Repository als benutzerdefiniertes Repository hinzufügen
-  (Kategorie *Integration*).
-
-Danach unter *Einstellungen → Geräte & Dienste* die gefundene Waage bestätigen
-und für jeden Nutzer *Person hinzufügen*.
-
-### Verbindungsstrategie
-
-Die Waage sendet auch im Ruhezustand. Darum verbindet die Integration nicht
-bei jedem Signal: sofort nach ≥ 30 s Funkstille (Aufwachen), sonst alle 30 s,
-nach leeren Verbindungen mit wachsender Pause bis 10 min, und 120 s Pause nach
-einer fertigen Messung. Messungen in einer Pause gehen nicht verloren, die Waage
-liefert sie bei der nächsten Verbindung nach.
+<p align="center"><strong>OPEN SOURCE · VIBE CODING · COMMUNITY</strong><br>Mit Neugier entwickelt. Gemeinsam besser gemacht. 💚</p>
