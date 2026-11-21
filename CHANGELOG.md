@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1 - 2026-11-21
+
+### Changed
+
+* Body composition sensors keep the values of the last weigh-in with impedance
+  when a new weigh-in has none; weight and BMI still update. New attribute
+  `body_measured_at` on these sensors shows when the values were measured.
+
 ## 0.1.0 - 2026-11-21
 
 ### Added

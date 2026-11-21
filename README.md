@@ -21,7 +21,9 @@ ESPHome Bluetooth proxies.
   below 20 kg (objects, pets) are ignored.
 * Per person: weight, impedance, pulse, BMI, body fat, fat-free mass, body
   water, skeletal muscle mass, bone mass, basal metabolic rate, time of last
-  measurement. Values survive restarts.
+  measurement. Values survive restarts. If a weigh-in has no impedance (stepped
+  off too early), the body values of the last weigh-in with impedance are kept
+  (attribute `body_measured_at`).
 * Weigh-ins stored in the scale while HA was not connected are imported if they
   are newer than the last known measurement.
 
@@ -88,7 +90,9 @@ Both are GPL-3.0; no code was taken from them. This project is MIT licensed.
   Messung*. Messungen unter 20 kg (Gegenstände, Tiere) werden ignoriert.
 * Pro Person: Gewicht, Impedanz, Puls, BMI, Körperfett, fettfreie Masse,
   Körperwasser, Skelettmuskelmasse, Knochenmasse, Grundumsatz, Zeitpunkt der
-  letzten Messung. Die Werte überstehen Neustarts.
+  letzten Messung. Die Werte überstehen Neustarts. Hat eine Messung keine
+  Impedanz (zu früh abgestiegen), bleiben die Körperwerte der letzten Messung
+  mit Impedanz stehen (Attribut `body_measured_at`).
 * In der Waage gespeicherte Altmessungen werden übernommen, wenn sie neuer als
   die letzte bekannte sind.
 

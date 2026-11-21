@@ -17,5 +17,5 @@
   "issue_tracker": "https://github.com/magicx78/ha-lepulse-scale/issues",
   "loggers": ["bleak_retry_connector"],
   "requirements": ["bleak-retry-connector>=3.5.0"],
-  "version": "0.1.0"
+  "version": "0.1.1"
 }

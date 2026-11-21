@@ -135,3 +135,43 @@ async def test_user_data(hass: HomeAssistant, mock_entry: MockConfigEntry) -> No
 
     hass.config_entries.async_update_entry(mock_entry, options={"send_user_data": False})
     assert coordinator._user_data() is None
+
+
+async def test_body_values_kept_without_impedance(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    alex = ids(coordinator)["Alex"]
+    with_imp = coordinator.async_handle_reading(reading(90.0, impedance=480), now=NOW)
+    assert with_imp.body_timestamp == NOW
+
+    quick = coordinator.async_handle_reading(reading(91.0), now=NOW + 3600)
+    assert quick.weight_kg == 91.0
+    assert quick.bmi == 26.6  # recomputed from the new weight
+    assert quick.impedance is None
+    assert quick.body == with_imp.body  # carried over
+    assert quick.body_timestamp == NOW
+
+    again = coordinator.async_handle_reading(reading(90.5), now=NOW + 7200)
+    assert again.body_timestamp == NOW
+
+    fresh = coordinator.async_handle_reading(reading(90.2, impedance=470), now=NOW + 9000)
+    assert fresh.body != with_imp.body
+    assert fresh.body_timestamp == NOW + 9000
+    assert coordinator.data.measurements[alex] is fresh
+
+    # Persisted and restored with the carry-over timestamp
+    coordinator.async_handle_reading(reading(90.4), now=NOW + 9900)
+    await coordinator._store.async_save(coordinator._stored_payload())
+    restored = LepulseScaleCoordinator(hass, mock_entry)
+    await restored._async_setup()
+    assert restored.data.measurements[alex].body_timestamp == NOW + 9000
+
+
+async def test_no_body_values_ever_stays_empty(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    m = coordinator.async_handle_reading(reading(60.0), now=NOW)
+    assert m.body is None
+    assert m.body_timestamp is None

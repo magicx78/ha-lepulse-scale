@@ -83,6 +83,9 @@ class Measurement:
     person_id: str | None = None
     bmi: float | None = None
     body: dict[str, float] | None = None
+    # When the body values were measured; older than ``timestamp`` if they were
+    # carried over from an earlier weigh-in with impedance
+    body_timestamp: float | None = None
 
     @property
     def measured_at(self) -> datetime:
@@ -101,6 +104,7 @@ class Measurement:
             person_id=data.get("person_id"),
             bmi=data.get("bmi"),
             body=data.get("body"),
+            body_timestamp=data.get("body_timestamp"),
         )
 
 
@@ -167,6 +171,7 @@ def build_measurement(
         )
         if composition is not None:
             measurement.body = asdict(composition)
+            measurement.body_timestamp = timestamp
     return measurement
 
 
@@ -400,6 +405,10 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
             return None
 
         measurement = build_measurement(reading, timestamp, person)
+        if person is not None and measurement.body is None and previous and previous.body:
+            # No impedance this time: keep the last body values (weight/BMI update)
+            measurement.body = previous.body
+            measurement.body_timestamp = previous.body_timestamp or previous.timestamp
         if person is not None:
             self.data.measurements[person.person_id] = measurement
         else:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 import logging
 from typing import Any
 
@@ -33,6 +33,10 @@ UNIT_BMI = "kg/m²"
 UNIT_KCAL = "kcal"
 
 PARALLEL_UPDATES = 0
+
+BODY_KEYS = frozenset(
+    {"body_fat", "fat_free_mass", "body_water", "skeletal_muscle_mass", "bone_mass", "bmr"}
+)
 
 
 def _body(key: str) -> Callable[[Measurement], float | None]:
@@ -207,10 +211,14 @@ class LepulsePersonSensor(LepulsePersonEntity, RestoreSensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Mark history records on the weight sensor."""
-        if self.entity_description.key != "weight" or (m := self._measurement) is None:
+        """History flag on weight; impedance measurement time on body values."""
+        if (m := self._measurement) is None:
             return None
-        return {"from_scale_memory": m.history}
+        if self.entity_description.key == "weight":
+            return {"from_scale_memory": m.history}
+        if self.entity_description.key in BODY_KEYS and m.body_timestamp is not None:
+            return {"body_measured_at": datetime.fromtimestamp(m.body_timestamp, UTC).isoformat()}
+        return None
 
 
 class LiveWeightSensor(LepulseScaleEntity, RestoreSensor):

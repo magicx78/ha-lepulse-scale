@@ -48,6 +48,18 @@ async def test_setup_creates_devices_and_sensors(
     assert imp.state == "480"
     fat = hass.states.get(_entity(hass, mock_entry, f"{alex.person_id}_body_fat"))
     assert 5 < float(fat.state) < 50
+    assert fat.attributes["body_measured_at"].startswith("2026-05-28")
+
+    # Next weigh-in without impedance: weight updates, body fat is kept
+    coordinator.async_handle_reading(protocol.Reading(2, 0, 91300, None, None), now=1_780_003_600.0)
+    await hass.async_block_till_done()
+    weight = hass.states.get(_entity(hass, mock_entry, f"{alex.person_id}_weight"))
+    assert float(weight.state) == 91.3
+    kept = hass.states.get(_entity(hass, mock_entry, f"{alex.person_id}_body_fat"))
+    assert kept.state == fat.state
+    imp = hass.states.get(_entity(hass, mock_entry, f"{alex.person_id}_impedance"))
+    assert imp.state == "unknown"
+
     ts = hass.states.get(_entity(hass, mock_entry, f"{alex.person_id}_last_measurement"))
     assert ts.state.startswith("2026-05-28")
 
@@ -57,7 +69,7 @@ async def test_setup_creates_devices_and_sensors(
     stored = diag["measurements"][alex.person_id]
     assert stored["weight_kg"] == "**REDACTED**"
     assert stored["body"] == "**REDACTED**"
-    assert "90.8" not in str(diag)
+    assert "91.3" not in str(diag)
 
     assert await hass.config_entries.async_unload(mock_entry.entry_id)
     assert mock_entry.state is ConfigEntryState.NOT_LOADED
