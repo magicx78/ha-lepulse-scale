@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -70,6 +72,8 @@ async def test_setup_creates_devices_and_sensors(
     assert stored["weight_kg"] == "**REDACTED**"
     assert stored["body"] == "**REDACTED**"
     assert "91.3" not in str(diag)
+    assert diag["last_source"] is None
+    assert diag["last_scanner"] is None
 
     assert await hass.config_entries.async_unload(mock_entry.entry_id)
     assert mock_entry.state is ConfigEntryState.NOT_LOADED
@@ -88,3 +92,18 @@ async def test_unassigned_sensor(hass: HomeAssistant, mock_entry: MockConfigEntr
     assert state.attributes["impedance"] is None
     live = hass.states.get(_entity(hass, mock_entry, "_live_weight"))
     assert live.state == "unknown"
+
+
+async def test_diagnostics_show_scanner(hass: HomeAssistant, mock_entry: MockConfigEntry) -> None:
+    mock_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_entry.runtime_data.last_source = "proxy-1"
+    scanner = type("Scanner", (), {"name": "Display board (proxy-1)"})()
+    with patch(
+        "custom_components.lepulse_scale.diagnostics.bluetooth.async_scanner_by_source",
+        return_value=scanner,
+    ):
+        diag = await async_get_config_entry_diagnostics(hass, mock_entry)
+    assert diag["last_source"] == "proxy-1"
+    assert diag["last_scanner"] == "Display board (proxy-1)"

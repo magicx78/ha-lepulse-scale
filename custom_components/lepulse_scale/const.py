@@ -47,7 +47,8 @@ POLICY_TICK: Final = 15.0
 IDLE_TIMEOUT: Final = 20.0
 SESSION_TIMEOUT: Final = 90.0
 RESULT_GRACE: Final = 3.0
-CONNECT_ATTEMPTS: Final = 2
+CONNECT_ATTEMPTS: Final = 4  # bleak-retry-connector default
+FAILURES_BEFORE_WARNING: Final = 3
 
 # Plausibility gates
 # Lighter weigh-ins (objects, pets) are ignored completely

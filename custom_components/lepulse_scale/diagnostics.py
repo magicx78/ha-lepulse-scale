@@ -6,6 +6,7 @@ from dataclasses import asdict
 import logging
 from typing import Any
 
+from homeassistant.components import bluetooth
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_ADDRESS, CONF_NAME
 from homeassistant.core import HomeAssistant
@@ -30,6 +31,14 @@ TO_REDACT = {
     "body",
     "live_weight_kg",
 }
+
+
+def _scanner_name(hass: HomeAssistant, source: str | None) -> str | None:
+    """Human-readable name of the scanner/proxy, if Home Assistant knows it."""
+    if source is None:
+        return None
+    scanner = bluetooth.async_scanner_by_source(hass, source)
+    return scanner.name if scanner else None
 
 
 async def async_get_config_entry_diagnostics(
@@ -62,6 +71,8 @@ async def async_get_config_entry_diagnostics(
         "last_session": data.last_session,
         "policy": coordinator.policy.as_dict(),
         "last_rssi": coordinator.last_rssi,
+        "last_source": coordinator.last_source,
+        "last_scanner": _scanner_name(hass, coordinator.last_source),
         "device_info_frame": coordinator.device_info_raw.hex(" ")
         if coordinator.device_info_raw
         else None,

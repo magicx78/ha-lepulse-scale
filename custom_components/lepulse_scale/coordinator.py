@@ -31,6 +31,7 @@ from .const import (
     DEFAULT_SEND_USER_DATA,
     DEFAULT_TOLERANCE_KG,
     DOMAIN,
+    FAILURES_BEFORE_WARNING,
     IMPEDANCE_MAX,
     IMPEDANCE_MIN,
     MIN_ATTEMPT_SPACING,
@@ -201,6 +202,8 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         self.profiles = profiles_from_entry(entry)
         self.device_info_raw: bytes | None = None
         self.last_rssi: int | None = None
+        self.last_source: str | None = None
+        self._failed_sessions = 0
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{STORAGE_KEY}.{entry.entry_id}"
         )
@@ -270,6 +273,7 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         change: bluetooth.BluetoothChange,
     ) -> None:
         self.last_rssi = service_info.rssi
+        self.last_source = service_info.source
         now = time.monotonic()
         self.policy.note_advertisement(now)
         self._async_maybe_connect(now, visible=True)
@@ -324,6 +328,29 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         )
         return UserData(current=current[1], all_users=[u for _, u in users])
 
+    def _log_session_failure(self, err: ScaleConnectionError) -> None:
+        """Warn once when sessions keep failing, debug for the rest."""
+        self._failed_sessions += 1
+        level = logging.DEBUG
+        if self._failed_sessions == FAILURES_BEFORE_WARNING:
+            level = logging.WARNING
+        _LOGGER.log(
+            level,
+            "Session with %s failed (%d in a row, last heard via %s): %s",
+            self.address,
+            self._failed_sessions,
+            self.last_source,
+            err,
+        )
+
+    def _log_session_ok(self, result: SessionResult | None) -> None:
+        """Log once at info when sessions work again after a warning."""
+        if result is None:
+            return
+        if self._failed_sessions >= FAILURES_BEFORE_WARNING:
+            _LOGGER.info("Session with %s works again", self.address)
+        self._failed_sessions = 0
+
     async def _async_session(self) -> None:
         """Run one BLE session and feed the policy with the outcome."""
         result: SessionResult | None = None
@@ -345,7 +372,9 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
             )
         except ScaleConnectionError as err:
             error = str(err)
-            _LOGGER.debug("Session with %s failed: %s", self.address, err)
+            self._log_session_failure(err)
+        else:
+            self._log_session_ok(result)
         finally:
             self.policy.session_finished(
                 time.monotonic(),

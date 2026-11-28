@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.2 - 2026-11-28
+
+### Changed
+
+* Connecting tries up to 4 times (was 2), so Home Assistant can fall back to
+  another Bluetooth proxy when the nearest one fails to connect.
+* Repeated connection failures are now visible: one warning after 3 failed
+  sessions in a row (further ones stay at debug), one info message when a
+  session works again.
+
+### Added
+
+* Diagnostics show which Bluetooth scanner or proxy last heard the scale
+  (`last_source`, `last_scanner`).
+
 ## 0.1.1 - 2026-11-21
 
 ### Changed
