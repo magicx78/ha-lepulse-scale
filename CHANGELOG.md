@@ -11,16 +11,16 @@
   was heard within the last 15 s. A new burst after at least 30 s of silence
   connects right away, resets the probe interval and overrides the cooldown
   after a weigh-in (after the 10 s minimum spacing).
-* A connect that fails while the scale is not advertising no longer counts as
-  a failure: no warning and no longer probe interval. The same holds for
-  sessions skipped because no connection path exists (debug log only).
+* The integration no longer connects while the scale is silent. Sessions
+  skipped because no connection path exists no longer lengthen the probe
+  interval (debug log only).
 * A running connect is not aborted when the scale goes silent; only starting a
   session depends on a fresh packet.
 
 ### Added
 
 * Diagnostics `policy`: `last_seen` (age of the last packet in seconds),
-  `asleep_sessions` and `skipped_sessions`.
+  `skipped_sessions`.
 
 ## 0.1.3 - 2026-11-28
 

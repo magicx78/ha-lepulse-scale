@@ -215,7 +215,6 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         self.last_source: str | None = None
         self._failed_sessions = 0
         self._connected_via: ConnectPath | None = None
-        self._was_connected = False
         self._last_packet_time: float | None = None
         self._last_route: str | None = None  # source of the last known successful route
         self._store: Store[dict[str, Any]] = Store(
@@ -382,7 +381,6 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
     @callback
     def _async_on_connected(self, paths: list[ConnectPath]) -> None:
         """Remember which proxy holds the connection (best effort)."""
-        self._was_connected = True
         self._connected_via = connected_path(paths, self.address)
 
     def _log_route(self, paths: list[ConnectPath]) -> None:
@@ -409,9 +407,6 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         failed: dict[str, int] = {}
         attempts: int | None = None
         self._connected_via = None
-        self._was_connected = False
-        started = time.monotonic()
-        asleep = False
         try:
             devices = bluetooth.async_scanner_devices_by_address(
                 self.hass, self.address, connectable=True
@@ -449,16 +444,7 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         except ScaleConnectionError as err:
             error = str(err)
             failed = failed_paths(paths, self.address)
-            heard = self.policy.last_seen
-            asleep = not self._was_connected and (heard is None or heard < started - ADV_FRESH)
-            if asleep:
-                _LOGGER.debug(
-                    "Scale not advertising, last packet %s s before the attempt: %s",
-                    "?" if heard is None else f"{started - heard:.0f}",
-                    err,
-                )
-            else:
-                self._log_session_failure(err, paths, failed)
+            self._log_session_failure(err, paths, failed)
         else:
             failed = failed_paths(paths, self.address)
             self._log_route(paths)
@@ -468,7 +454,6 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
                 time.monotonic(),
                 saw_weight=bool(result and result.saw_weight),
                 got_result=bool(result and result.got_result),
-                asleep=asleep,
                 skipped=error == "no_connectable_path",
             )
             if result is not None and result.device_info is not None:

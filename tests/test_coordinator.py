@@ -274,10 +274,8 @@ async def _run_session(
     *,
     devices: list[SimpleNamespace] | None = None,
     script: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
-    heard: bool = True,
 ) -> None:
-    if heard:  # a session only starts while the scale advertises
-        coordinator.policy.note_advertisement(time.monotonic())
+    coordinator.policy.note_advertisement(time.monotonic())  # sessions start while it advertises
 
     async def run(_ble_device: BLEDevice, **kwargs: Any) -> object:
         if script is not None:
@@ -589,7 +587,6 @@ async def test_diagnostics_with_paths_are_json_serializable(
     await _run_session(coordinator, SessionResult(), devices=devices, script=script)
     diag = await async_get_config_entry_diagnostics(hass, mock_entry)
     dumped = json.loads(json.dumps(diag))
-    assert dumped["policy"]["asleep_sessions"] == 0
     assert dumped["policy"]["skipped_sessions"] == 0
     assert dumped["policy"]["last_seen"] is not None
     last = dumped["last_session"]
@@ -646,7 +643,7 @@ async def test_poll_starts_session_within_one_tick_of_a_burst(
     burst = Burst(coordinator, mock_entry)
     coordinator.policy.interval = 600
     coordinator.policy.session_started(0.0)
-    coordinator.policy.session_finished(1.0, saw_weight=False, got_result=False, asleep=True)
+    coordinator.policy.session_finished(1.0, saw_weight=False, got_result=False)
     coordinator.policy.interval = 600
     for now in range(2, 100, 2):  # silent: nothing starts, however long it takes
         burst.tick(float(now))
@@ -688,18 +685,27 @@ async def test_connect_phase_outlasts_the_burst(
     assert coordinator.policy.in_progress
 
 
-async def test_asleep_failures_do_not_warn_or_back_off(
-    hass: HomeAssistant, mock_entry: MockConfigEntry, caplog: pytest.LogCaptureFixture
+async def test_callback_and_tick_count_the_same_packet_once(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
 ) -> None:
-    caplog.set_level(logging.DEBUG, logger="custom_components.lepulse_scale.coordinator")
     coordinator = await make(hass, mock_entry)
-    for _ in range(3):
-        await _run_session(coordinator, ScaleConnectionError("connect failed: x"), heard=False)
-    assert not [r for r in ours(caplog) if r.levelno >= logging.WARNING]
-    assert coordinator._failed_sessions == 0
-    assert coordinator.policy.interval == 30
-    assert coordinator.policy.asleep_sessions == 3
-    assert any("not advertising" in r.getMessage() for r in ours(caplog))
+    burst = Burst(coordinator, mock_entry)
+    info = make_service_info()
+    info.time = 100.0
+    burst.now = 100.0
+    with (
+        patch(
+            "custom_components.lepulse_scale.coordinator.time",
+            SimpleNamespace(monotonic=lambda: 100.0, time=time.time),
+        ),
+        patch.object(mock_entry, "async_create_background_task", burst._start),
+    ):
+        coordinator._async_on_advertisement(info, bluetooth.BluetoothChange.ADVERTISEMENT)
+    assert burst.started == [100.0]
+    coordinator.policy.session_finished(104.0, saw_weight=False, got_result=False)
+    burst.tick(106.0, packet_time=100.0)  # the poll sees the very same packet
+    assert burst.started == [100.0]  # not a second wake-up, no second session
+    assert coordinator.policy.last_advertisement == 104.0
 
 
 async def test_failure_while_advertising_still_counts(

@@ -20,10 +20,16 @@ polls the time of the last packet and feeds it in here. The policy combines:
 4. Cooldown: after a completed weigh-in, periodic probes wait ``cooldown``
    seconds (the person is still stepping off). A real wake-up overrides this.
 
-A session that failed because the scale was asleep, or was skipped because no
-connection path existed, says nothing about the scale and leaves ``interval``
-unchanged. Weigh-ins missed in between are not lost: the scale stores them and
-replays them as history records on the next connection.
+Sessions are started by wake-ups; the periodic probe rarely applies, because
+the scale is silent between bursts and a probe needs a fresh packet. A session
+skipped because no connection path existed says nothing about the scale and
+leaves ``interval`` unchanged.
+
+Known limits: a new weigh-in is only seen as a wake-up after at least
+``wake_gap`` seconds of silence since the previous session ended; an earlier one
+is picked up by the next connection as a history record. Weigh-ins missed in
+between are not lost: the scale stores them and replays them as history records
+on the next connection.
 """
 
 from __future__ import annotations
@@ -58,7 +64,6 @@ class ConnectPolicy:
     in_progress: bool = field(default=False, init=False)
     last_advertisement: float | None = field(default=None, init=False)
     last_seen: float | None = field(default=None, init=False)
-    asleep_sessions: int = field(default=0, init=False)
     skipped_sessions: int = field(default=0, init=False)
     last_attempt: float | None = field(default=None, init=False)
     last_measurement: float | None = field(default=None, init=False)
@@ -108,13 +113,12 @@ class ConnectPolicy:
         *,
         saw_weight: bool,
         got_result: bool,
-        asleep: bool = False,
         skipped: bool = False,
     ) -> None:
         """Update backoff state after a session (successful or not).
 
-        ``asleep`` (scale was not advertising) and ``skipped`` (no connection
-        path) are not outcomes of the scale: they leave ``interval`` alone.
+        ``skipped`` (no connection path) is not an outcome of the scale: it leaves
+        ``interval`` alone.
         """
         self.in_progress = False
         # The scale does not advertise while connected; without this the first
@@ -125,9 +129,8 @@ class ConnectPolicy:
         self.last_attempt = now
         if got_result:
             self.last_measurement = now
-        self.asleep_sessions += asleep
         self.skipped_sessions += skipped
-        if asleep or skipped:
+        if skipped:
             return
         if saw_weight or got_result:
             self.interval = self.min_interval
@@ -144,6 +147,5 @@ class ConnectPolicy:
             "last_seen": age,
             "last_attempt": self.last_attempt,
             "last_measurement": self.last_measurement,
-            "asleep_sessions": self.asleep_sessions,
             "skipped_sessions": self.skipped_sessions,
         }

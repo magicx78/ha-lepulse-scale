@@ -133,16 +133,15 @@ def test_wake_after_burst_gap_resets_long_interval() -> None:
     assert policy.should_connect(105)
 
 
-@pytest.mark.parametrize("kind", ["asleep", "skipped"])
-def test_asleep_and_skipped_sessions_keep_the_interval(kind: str) -> None:
+def test_skipped_session_keeps_the_interval() -> None:
     policy = make()
     policy.interval = 240
     policy.session_started(0)
-    policy.session_finished(20, saw_weight=False, got_result=False, **{kind: True})
+    policy.session_finished(20, saw_weight=False, got_result=False, skipped=True)
     assert policy.interval == 240
     assert policy.last_attempt == 20
     assert not policy.in_progress
-    assert policy.as_dict()[f"{kind}_sessions"] == 1
+    assert policy.as_dict()["skipped_sessions"] == 1
 
 
 def test_burst_packets_after_a_session_do_not_wake_again() -> None:
