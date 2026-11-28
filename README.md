@@ -74,7 +74,7 @@ Die Waage sendet nur kurz, solange sie wach ist: Wer sie antippt oder betritt, l
 3. **Pause:** 120 s nach einer fertigen Messung, außer die Waage wird erneut geweckt.
 4. **Sitzung:** Jede Nachricht der Waage wird bestätigt, und die Nutzerdaten werden gesendet. Die Sitzung endet 3 s nach dem Ergebnis, nach 20 s ohne Gewicht oder spätestens nach 90 s. Eine laufende Verbindung wird nicht abgebrochen, wenn die Waage zwischendurch schweigt.
 
-Sitzungen werden durch das Aufwachen ausgelöst; die Nachsehen-Probe greift selten, weil die Waage zwischen den Schüben schweigt. Grenze: Eine neue Messung wird erst als Aufwachen erkannt, wenn die Waage seit dem Ende der letzten Sitzung mindestens 30 s geschwiegen hat; eine frühere holt die nächste Verbindung als Verlaufseintrag nach. Ohne Verbindungsweg wird die Sitzung übersprungen und verlängert die Pause nicht. Messungen während einer Pause gehen nicht verloren: Die Waage speichert sie und liefert sie bei der nächsten Verbindung nach.
+Scheitert der Verbindungsaufbau sofort, wird innerhalb desselben Schubs bis zu 3-mal im Abstand von mindestens 3 s erneut versucht, solange die Waage noch sendet (die Probe-Pause wird dabei nicht erneut verdoppelt). Sitzungen werden durch das Aufwachen ausgelöst; die Nachsehen-Probe greift selten, weil die Waage zwischen den Schüben schweigt. Grenze: Eine neue Messung wird erst als Aufwachen erkannt, wenn die Waage seit dem Ende der letzten Sitzung mindestens 30 s geschwiegen hat; eine frühere holt die nächste Verbindung als Verlaufseintrag nach. Ohne Verbindungsweg wird die Sitzung übersprungen und verlängert die Pause nicht. Messungen während einer Pause gehen nicht verloren: Die Waage speichert sie und liefert sie bei der nächsten Verbindung nach.
 
 ### 🔬 Protokoll
 

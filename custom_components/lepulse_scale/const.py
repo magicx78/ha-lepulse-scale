@@ -42,6 +42,8 @@ WAKE_GAP: Final = 30.0
 MIN_ATTEMPT_SPACING: Final = 10.0
 COOLDOWN_AFTER_MEASUREMENT: Final = 120.0
 POLICY_TICK: Final = 2.0  # presence poll; Home Assistant drops repeated identical packets
+BURST_RETRY_SPACING: Final = 3.0  # pause before retrying a failed connect in the same burst
+BURST_RETRIES: Final = 3
 ADV_FRESH: Final = 15.0  # the scale advertises in ~13 s bursts; only connect inside one
 
 # Session timing (seconds)

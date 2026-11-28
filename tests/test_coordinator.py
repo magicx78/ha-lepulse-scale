@@ -726,3 +726,46 @@ async def test_no_connectable_path_does_not_back_off(
     assert coordinator.policy.interval == 30
     assert coordinator.policy.skipped_sessions == 1
     assert any("skipping" in r.getMessage() for r in ours(caplog))
+
+
+async def test_fast_connect_failure_is_retried_inside_the_burst(
+    hass: HomeAssistant, mock_entry: MockConfigEntry, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="custom_components.lepulse_scale.coordinator")
+    coordinator = await make(hass, mock_entry)
+    burst = Burst(coordinator, mock_entry)
+    failures = 0
+    for now in range(0, 40, 2):
+        burst.tick(float(now), packet_time=float(now) if now <= 13 else None)
+        if coordinator.policy.in_progress:  # connects fail within a second
+            coordinator.policy.session_finished(
+                float(now) + 0.4, saw_weight=False, got_result=False, connect_failed=True
+            )
+            failures += 1
+    # one wake-up session, then three retries spaced by the tick, then nothing
+    assert len(burst.started) == 4
+    assert burst.started[1] - burst.started[0] <= 4
+    assert burst.started[3] <= 13
+    assert coordinator.policy.retries_done == 3
+    retry_lines = [r.getMessage() for r in ours(caplog) if "inside the burst" in r.getMessage()]
+    assert retry_lines == [
+        "Retrying inside the burst (1/3)",
+        "Retrying inside the burst (2/3)",
+        "Retrying inside the burst (3/3)",
+    ]
+
+
+async def test_connect_failure_marks_policy_but_failure_after_connect_does_not(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    await _run_session(coordinator, ScaleConnectionError("connect failed: x"))
+    assert coordinator.policy._retry_open
+
+    async def connect(kwargs: dict[str, Any]) -> None:
+        kwargs["on_connected"]()
+
+    await _run_session(coordinator, ScaleConnectionError("session failed: y"), script=connect)
+    assert not coordinator.policy._retry_open
+    await _run_session(coordinator, SessionResult(), devices=[])  # no_connectable_path
+    assert not coordinator.policy._retry_open

@@ -20,6 +20,10 @@ polls the time of the last packet and feeds it in here. The policy combines:
 4. Cooldown: after a completed weigh-in, periodic probes wait ``cooldown``
    seconds (the person is still stepping off). A real wake-up overrides this.
 
+A connect that failed right away (the burst lasts about 13 s) is retried after
+``burst_retry_spacing`` seconds, at most ``burst_retries`` times per wake-up and
+only while the scale is still fresh; retries do not double the interval again.
+
 Sessions are started by wake-ups; the periodic probe rarely applies, because
 the scale is silent between bursts and a probe needs a fresh packet. A session
 skipped because no connection path existed says nothing about the scale and
@@ -60,11 +64,16 @@ class ConnectPolicy:
     min_spacing: float = 10.0
     cooldown: float = 120.0
     adv_fresh: float = 15.0
+    burst_retry_spacing: float = 3.0
+    burst_retries: int = 3
     interval: float = field(init=False)
     in_progress: bool = field(default=False, init=False)
     last_advertisement: float | None = field(default=None, init=False)
     last_seen: float | None = field(default=None, init=False)
     skipped_sessions: int = field(default=0, init=False)
+    retries_done: int = field(default=0, init=False)
+    in_retry: bool = field(default=False, init=False)
+    _retry_open: bool = field(default=False, init=False)
     last_attempt: float | None = field(default=None, init=False)
     last_measurement: float | None = field(default=None, init=False)
     _pending_wake: bool = field(default=False, init=False)
@@ -78,6 +87,7 @@ class ConnectPolicy:
         if self.last_advertisement is None or now - self.last_advertisement >= self.wake_gap:
             self._pending_wake = True
             self.interval = self.min_interval
+            self.retries_done = 0
         self.last_advertisement = (
             now if self.last_advertisement is None else max(self.last_advertisement, now)
         )
@@ -97,6 +107,13 @@ class ConnectPolicy:
         spaced = since_attempt is None or since_attempt >= self.min_spacing
         if self._pending_wake and spaced:
             return True  # a real wake-up overrides the cooldown
+        if (
+            self._retry_open
+            and self.retries_done < self.burst_retries
+            and since_attempt is not None
+            and since_attempt >= self.burst_retry_spacing
+        ):
+            return True  # the last connect failed inside this burst; also during the cooldown
         if self.last_measurement is not None and now - self.last_measurement < self.cooldown:
             return False
         return since_attempt is None or since_attempt >= self.interval
@@ -105,6 +122,10 @@ class ConnectPolicy:
         """Mark a connection attempt as running."""
         self.in_progress = True
         self.last_attempt = now
+        self.in_retry = self._retry_open and not self._pending_wake
+        if self.in_retry:
+            self.retries_done += 1
+        self._retry_open = False
         self._pending_wake = False
 
     def session_finished(
@@ -114,11 +135,13 @@ class ConnectPolicy:
         saw_weight: bool,
         got_result: bool,
         skipped: bool = False,
+        connect_failed: bool = False,
     ) -> None:
         """Update backoff state after a session (successful or not).
 
         ``skipped`` (no connection path) is not an outcome of the scale: it leaves
-        ``interval`` alone.
+        ``interval`` alone. ``connect_failed`` (never connected) opens a retry inside
+        the burst; a retry does not double the interval again.
         """
         self.in_progress = False
         # The scale does not advertise while connected; without this the first
@@ -131,6 +154,12 @@ class ConnectPolicy:
             self.last_measurement = now
         self.skipped_sessions += skipped
         if skipped:
+            self._retry_open = False
+            return
+        self._retry_open = connect_failed
+        if not connect_failed:
+            self.retries_done = 0  # the session connected
+        elif self.in_retry:
             return
         if saw_weight or got_result:
             self.interval = self.min_interval
@@ -148,4 +177,5 @@ class ConnectPolicy:
             "last_attempt": self.last_attempt,
             "last_measurement": self.last_measurement,
             "skipped_sessions": self.skipped_sessions,
+            "burst_retries_done": self.retries_done,
         }

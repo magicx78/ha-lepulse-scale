@@ -30,6 +30,8 @@ from .connect_paths import (
 from .connect_policy import ConnectPolicy, connect_attempts
 from .const import (
     ADV_FRESH,
+    BURST_RETRIES,
+    BURST_RETRY_SPACING,
     CONF_BIRTH_YEAR,
     CONF_HEIGHT,
     CONF_INITIAL_WEIGHT,
@@ -208,6 +210,8 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
             min_spacing=MIN_ATTEMPT_SPACING,
             cooldown=COOLDOWN_AFTER_MEASUREMENT,
             adv_fresh=ADV_FRESH,
+            burst_retry_spacing=BURST_RETRY_SPACING,
+            burst_retries=BURST_RETRIES,
         )
         self.profiles = profiles_from_entry(entry)
         self.device_info_raw: bytes | None = None
@@ -215,6 +219,7 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         self.last_source: str | None = None
         self._failed_sessions = 0
         self._connected_via: ConnectPath | None = None
+        self._was_connected = False
         self._last_packet_time: float | None = None
         self._last_route: str | None = None  # source of the last known successful route
         self._store: Store[dict[str, Any]] = Store(
@@ -317,6 +322,12 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         if not self.policy.should_connect(now, visible=visible):
             return
         self.policy.session_started(now)
+        if self.policy.in_retry:
+            _LOGGER.debug(
+                "Retrying inside the burst (%d/%d)",
+                self.policy.retries_done,
+                self.policy.burst_retries,
+            )
         self.config_entry.async_create_background_task(
             self.hass, self._async_session(), f"{DOMAIN} session {self.address}"
         )
@@ -381,6 +392,7 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
     @callback
     def _async_on_connected(self, paths: list[ConnectPath]) -> None:
         """Remember which proxy holds the connection (best effort)."""
+        self._was_connected = True
         self._connected_via = connected_path(paths, self.address)
 
     def _log_route(self, paths: list[ConnectPath]) -> None:
@@ -407,6 +419,8 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         failed: dict[str, int] = {}
         attempts: int | None = None
         self._connected_via = None
+        self._was_connected = False
+        connect_failed = False
         try:
             devices = bluetooth.async_scanner_devices_by_address(
                 self.hass, self.address, connectable=True
@@ -443,6 +457,7 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
             )
         except ScaleConnectionError as err:
             error = str(err)
+            connect_failed = not self._was_connected
             failed = failed_paths(paths, self.address)
             self._log_session_failure(err, paths, failed)
         else:
@@ -455,6 +470,7 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
                 saw_weight=bool(result and result.saw_weight),
                 got_result=bool(result and result.got_result),
                 skipped=error == "no_connectable_path",
+                connect_failed=connect_failed,
             )
             if result is not None and result.device_info is not None:
                 self.device_info_raw = result.device_info

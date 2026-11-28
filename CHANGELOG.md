@@ -14,6 +14,10 @@
 * The integration no longer connects while the scale is silent. Sessions
   skipped because no connection path exists no longer lengthen the probe
   interval (debug log only).
+* A connect that fails right away is retried inside the same burst (after 3 s,
+  up to 3 times per wake-up, only while the scale still advertises, also during
+  the cooldown). Retries do not double the probe interval again; diagnostics
+  `policy.burst_retries_done` shows the count.
 * A running connect is not aborted when the scale goes silent; only starting a
   session depends on a fresh packet.
 
