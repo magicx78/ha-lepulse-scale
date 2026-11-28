@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.1.4 - 2026-11-28
+
+### Changed
+
+* Wake detection by presence: the scale advertises only in bursts of about
+  13 s while awake and accepts connections only then, and Home Assistant does
+  not forward repeated identical packets. The integration now polls the time
+  of the last packet every 2 s (was 15 s) and connects only while the scale
+  was heard within the last 15 s. A new burst after at least 30 s of silence
+  connects right away, resets the probe interval and overrides the cooldown
+  after a weigh-in (after the 10 s minimum spacing).
+* The integration no longer connects while the scale is silent. Sessions
+  skipped because no connection path exists no longer lengthen the probe
+  interval (debug log only).
+* A connect that fails right away is retried inside the same burst (after 3 s,
+  up to 3 times per wake-up, only while the scale still advertises, also during
+  the cooldown). Retries do not double the probe interval again; diagnostics
+  `policy.burst_retries_done` shows the count.
+* A running connect is not aborted when the scale goes silent; only starting a
+  session depends on a fresh packet.
+
+### Added
+
+* Diagnostics `policy`: `last_seen` (age of the last packet in seconds),
+  `skipped_sessions`.
+
 ## 0.1.3 - 2026-11-28
 
 ### Changed

@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 import json
 import logging
+import time
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -274,6 +275,8 @@ async def _run_session(
     devices: list[SimpleNamespace] | None = None,
     script: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> None:
+    coordinator.policy.note_advertisement(time.monotonic())  # sessions start while it advertises
+
     async def run(_ble_device: BLEDevice, **kwargs: Any) -> object:
         if script is not None:
             await script(kwargs)
@@ -583,7 +586,186 @@ async def test_diagnostics_with_paths_are_json_serializable(
 
     await _run_session(coordinator, SessionResult(), devices=devices, script=script)
     diag = await async_get_config_entry_diagnostics(hass, mock_entry)
-    last = json.loads(json.dumps(diag))["last_session"]
+    dumped = json.loads(json.dumps(diag))
+    assert dumped["policy"]["skipped_sessions"] == 0
+    assert dumped["policy"]["last_seen"] is not None
+    last = dumped["last_session"]
     assert len(last["paths"]) == 2
     assert last["failed_paths"][0]["failed"] == 2
     assert last["connected_via"]["name"] == "waveshare"
+
+
+class Burst:
+    """Drives the presence poll with a fake clock and identical packets (no callbacks)."""
+
+    def __init__(self, coordinator: LepulseScaleCoordinator, entry: MockConfigEntry) -> None:
+        self.coordinator = coordinator
+        self.now = 0.0
+        self.packet_time: float | None = None
+        self.started: list[float] = []
+        self.entry = entry
+
+    def _info(self) -> SimpleNamespace | None:
+        if self.packet_time is None:
+            return None
+        return SimpleNamespace(time=self.packet_time, rssi=-61, source="proxy-1")
+
+    def _start(self, _hass: HomeAssistant, coro: Any, _name: str) -> None:
+        coro.close()
+        self.started.append(self.now)
+
+    def tick(self, now: float, packet_time: float | None = None) -> None:
+        self.now = now
+        if packet_time is not None:
+            self.packet_time = packet_time
+        with (
+            patch(
+                "custom_components.lepulse_scale.coordinator.time",
+                SimpleNamespace(monotonic=lambda: self.now, time=time.time),
+            ),
+            patch(
+                "custom_components.lepulse_scale.coordinator.bluetooth.async_last_service_info",
+                return_value=self._info(),
+            ),
+            patch(
+                "custom_components.lepulse_scale.coordinator.bluetooth.async_address_present",
+                return_value=True,
+            ),
+            patch.object(self.entry, "async_create_background_task", self._start),
+        ):
+            self.coordinator._async_tick(None)  # type: ignore[arg-type]
+
+
+async def test_poll_starts_session_within_one_tick_of_a_burst(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    burst = Burst(coordinator, mock_entry)
+    coordinator.policy.interval = 600
+    coordinator.policy.session_started(0.0)
+    coordinator.policy.session_finished(1.0, saw_weight=False, got_result=False)
+    coordinator.policy.interval = 600
+    for now in range(2, 100, 2):  # silent: nothing starts, however long it takes
+        burst.tick(float(now))
+    assert burst.started == []
+    burst.tick(100.0, packet_time=99.5)  # same packet content as always, only the time moves
+    assert burst.started == [100.0]
+    assert coordinator.policy.interval == 30  # the wake-up reset the long interval
+    assert coordinator.last_rssi == -61
+    assert coordinator.last_source == "proxy-1"
+
+
+async def test_replay_of_two_measured_bursts(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    burst = Burst(coordinator, mock_entry)
+    packets = [float(t) for t in (*range(0, 14, 2), *range(105, 119, 2))]
+    for now in range(0, 130, 2):
+        heard = [p for p in packets if p <= now]
+        burst.tick(float(now), packet_time=heard[-1] if heard else None)
+        if coordinator.policy.in_progress and now >= burst.started[-1] + 4:
+            # a failed session; the interval backs off but a wake-up resets it
+            coordinator.policy.session_finished(float(now), saw_weight=False, got_result=False)
+    assert len(burst.started) == 2
+    assert burst.started[0] - 0 <= 3
+    assert burst.started[1] - 105 <= 3
+
+
+async def test_connect_phase_outlasts_the_burst(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    burst = Burst(coordinator, mock_entry)
+    burst.tick(0.0, packet_time=0.0)
+    assert burst.started == [0.0]
+    for now in range(2, 61, 2):  # a 28 s connect is normal; the scale is silent meanwhile
+        burst.tick(float(now))
+    assert burst.started == [0.0]  # nothing aborted, no second session
+    assert coordinator.policy.in_progress
+
+
+async def test_callback_and_tick_count_the_same_packet_once(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    burst = Burst(coordinator, mock_entry)
+    info = make_service_info()
+    info.time = 100.0
+    burst.now = 100.0
+    with (
+        patch(
+            "custom_components.lepulse_scale.coordinator.time",
+            SimpleNamespace(monotonic=lambda: 100.0, time=time.time),
+        ),
+        patch.object(mock_entry, "async_create_background_task", burst._start),
+    ):
+        coordinator._async_on_advertisement(info, bluetooth.BluetoothChange.ADVERTISEMENT)
+    assert burst.started == [100.0]
+    coordinator.policy.session_finished(104.0, saw_weight=False, got_result=False)
+    burst.tick(106.0, packet_time=100.0)  # the poll sees the very same packet
+    assert burst.started == [100.0]  # not a second wake-up, no second session
+    assert coordinator.policy.last_advertisement == 104.0
+
+
+async def test_failure_while_advertising_still_counts(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    await _run_session(coordinator, ScaleConnectionError("connect failed: x"))
+    assert coordinator._failed_sessions == 1
+    assert coordinator.policy.interval == 60
+
+
+async def test_no_connectable_path_does_not_back_off(
+    hass: HomeAssistant, mock_entry: MockConfigEntry, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="custom_components.lepulse_scale.coordinator")
+    coordinator = await make(hass, mock_entry)
+    await _run_session(coordinator, SessionResult(), devices=[])
+    assert coordinator.policy.interval == 30
+    assert coordinator.policy.skipped_sessions == 1
+    assert any("skipping" in r.getMessage() for r in ours(caplog))
+
+
+async def test_fast_connect_failure_is_retried_inside_the_burst(
+    hass: HomeAssistant, mock_entry: MockConfigEntry, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="custom_components.lepulse_scale.coordinator")
+    coordinator = await make(hass, mock_entry)
+    burst = Burst(coordinator, mock_entry)
+    failures = 0
+    for now in range(0, 40, 2):
+        burst.tick(float(now), packet_time=float(now) if now <= 13 else None)
+        if coordinator.policy.in_progress:  # connects fail within a second
+            coordinator.policy.session_finished(
+                float(now) + 0.4, saw_weight=False, got_result=False, connect_failed=True
+            )
+            failures += 1
+    # one wake-up session, then three retries spaced by the tick, then nothing
+    assert len(burst.started) == 4
+    assert burst.started[1] - burst.started[0] <= 4
+    assert burst.started[3] <= 13
+    assert coordinator.policy.retries_done == 3
+    retry_lines = [r.getMessage() for r in ours(caplog) if "inside the burst" in r.getMessage()]
+    assert retry_lines == [
+        "Retrying inside the burst (1/3)",
+        "Retrying inside the burst (2/3)",
+        "Retrying inside the burst (3/3)",
+    ]
+
+
+async def test_connect_failure_marks_policy_but_failure_after_connect_does_not(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    await _run_session(coordinator, ScaleConnectionError("connect failed: x"))
+    assert coordinator.policy._retry_open
+
+    async def connect(kwargs: dict[str, Any]) -> None:
+        kwargs["on_connected"]()
+
+    await _run_session(coordinator, ScaleConnectionError("session failed: y"), script=connect)
+    assert not coordinator.policy._retry_open
+    await _run_session(coordinator, SessionResult(), devices=[])  # no_connectable_path
+    assert not coordinator.policy._retry_open

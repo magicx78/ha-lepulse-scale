@@ -29,6 +29,9 @@ from .connect_paths import (
 )
 from .connect_policy import ConnectPolicy, connect_attempts
 from .const import (
+    ADV_FRESH,
+    BURST_RETRIES,
+    BURST_RETRY_SPACING,
     CONF_BIRTH_YEAR,
     CONF_HEIGHT,
     CONF_INITIAL_WEIGHT,
@@ -206,6 +209,9 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
             wake_gap=WAKE_GAP,
             min_spacing=MIN_ATTEMPT_SPACING,
             cooldown=COOLDOWN_AFTER_MEASUREMENT,
+            adv_fresh=ADV_FRESH,
+            burst_retry_spacing=BURST_RETRY_SPACING,
+            burst_retries=BURST_RETRIES,
         )
         self.profiles = profiles_from_entry(entry)
         self.device_info_raw: bytes | None = None
@@ -213,6 +219,8 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         self.last_source: str | None = None
         self._failed_sessions = 0
         self._connected_via: ConnectPath | None = None
+        self._was_connected = False
+        self._last_packet_time: float | None = None
         self._last_route: str | None = None  # source of the last known successful route
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{STORAGE_KEY}.{entry.entry_id}"
@@ -277,16 +285,23 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         return _unsub
 
     @callback
+    def _async_note_packet(self, service_info: bluetooth.BluetoothServiceInfoBleak) -> None:
+        """Feed a packet into the policy once, whether the callback or the poll saw it first."""
+        if self._last_packet_time is not None and service_info.time <= self._last_packet_time:
+            return
+        self._last_packet_time = service_info.time
+        self.last_rssi = service_info.rssi
+        self.last_source = service_info.source
+        self.policy.note_advertisement(service_info.time)
+
+    @callback
     def _async_on_advertisement(
         self,
         service_info: bluetooth.BluetoothServiceInfoBleak,
         change: bluetooth.BluetoothChange,
     ) -> None:
-        self.last_rssi = service_info.rssi
-        self.last_source = service_info.source
-        now = time.monotonic()
-        self.policy.note_advertisement(now)
-        self._async_maybe_connect(now, visible=True)
+        self._async_note_packet(service_info)
+        self._async_maybe_connect(time.monotonic(), visible=True)
 
     @callback
     def _async_on_unavailable(self, _service_info: bluetooth.BluetoothServiceInfoBleak) -> None:
@@ -294,6 +309,11 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
 
     @callback
     def _async_tick(self, _now: datetime) -> None:
+        # Home Assistant does not call callbacks for repeated identical packets (the
+        # scale sends the same one all the time), but it still updates the stored time
+        info = bluetooth.async_last_service_info(self.hass, self.address, connectable=True)
+        if info is not None:
+            self._async_note_packet(info)
         visible = bluetooth.async_address_present(self.hass, self.address, connectable=True)
         self._async_maybe_connect(time.monotonic(), visible=visible)
 
@@ -302,6 +322,12 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         if not self.policy.should_connect(now, visible=visible):
             return
         self.policy.session_started(now)
+        if self.policy.in_retry:
+            _LOGGER.debug(
+                "Retrying inside the burst (%d/%d)",
+                self.policy.retries_done,
+                self.policy.burst_retries,
+            )
         self.config_entry.async_create_background_task(
             self.hass, self._async_session(), f"{DOMAIN} session {self.address}"
         )
@@ -366,6 +392,7 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
     @callback
     def _async_on_connected(self, paths: list[ConnectPath]) -> None:
         """Remember which proxy holds the connection (best effort)."""
+        self._was_connected = True
         self._connected_via = connected_path(paths, self.address)
 
     def _log_route(self, paths: list[ConnectPath]) -> None:
@@ -392,6 +419,8 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         failed: dict[str, int] = {}
         attempts: int | None = None
         self._connected_via = None
+        self._was_connected = False
+        connect_failed = False
         try:
             devices = bluetooth.async_scanner_devices_by_address(
                 self.hass, self.address, connectable=True
@@ -407,6 +436,7 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
             )
             if ble_device is None or not paths:
                 error = "no_connectable_path"
+                _LOGGER.debug("No connectable path to %s, skipping the session", self.address)
                 return
             attempts = connect_attempts(len(usable))
             _LOGGER.debug(
@@ -427,6 +457,7 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
             )
         except ScaleConnectionError as err:
             error = str(err)
+            connect_failed = not self._was_connected
             failed = failed_paths(paths, self.address)
             self._log_session_failure(err, paths, failed)
         else:
@@ -438,6 +469,8 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
                 time.monotonic(),
                 saw_weight=bool(result and result.saw_weight),
                 got_result=bool(result and result.got_result),
+                skipped=error == "no_connectable_path",
+                connect_failed=connect_failed,
             )
             if result is not None and result.device_info is not None:
                 self.device_info_raw = result.device_info
