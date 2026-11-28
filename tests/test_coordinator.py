@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Awaitable, Callable
+import json
 import logging
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from bleak.backends.device import BLEDevice
@@ -13,8 +18,14 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lepulse_scale import protocol
 from custom_components.lepulse_scale.api import ScaleConnectionError, SessionResult
-from custom_components.lepulse_scale.const import CONNECT_ATTEMPTS
+from custom_components.lepulse_scale.const import (
+    CONNECT_ATTEMPTS,
+    CONNECT_ATTEMPTS_MAX,
+    CONNECT_ATTEMPTS_PER_EXTRA_PATH,
+    CONNECT_BUDGET,
+)
 from custom_components.lepulse_scale.coordinator import LepulseScaleCoordinator
+from custom_components.lepulse_scale.diagnostics import async_get_config_entry_diagnostics
 
 from .conftest import ADDRESS, make_service_info
 
@@ -187,8 +198,11 @@ async def test_no_body_values_ever_stays_empty(
     assert m.body_timestamp is None
 
 
-def test_connect_attempts_use_bleak_default() -> None:
-    assert CONNECT_ATTEMPTS == 4
+def test_connect_attempt_constants() -> None:
+    assert CONNECT_ATTEMPTS == 4  # one path: bleak-retry-connector default
+    assert CONNECT_ATTEMPTS_PER_EXTRA_PATH == 2
+    assert CONNECT_ATTEMPTS_MAX == 8
+    assert CONNECT_BUDGET == 180.0
 
 
 async def test_advertisement_records_source(
@@ -208,16 +222,81 @@ def ours(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
     return [r for r in caplog.records if r.name == "custom_components.lepulse_scale.coordinator"]
 
 
-async def _run_session(coordinator: LepulseScaleCoordinator, outcome: object) -> None:
-    run = AsyncMock(side_effect=[outcome] if isinstance(outcome, Exception) else None)
-    if not isinstance(outcome, Exception):
-        run.return_value = outcome
-    coordinator.client.async_run_session = run
-    with patch(
-        "custom_components.lepulse_scale.coordinator.bluetooth.async_ble_device_from_address",
-        return_value=BLEDevice(ADDRESS, "F4", None),
+class FakeScanner:
+    """Stands in for a habluetooth scanner; the optional methods can be left out."""
+
+    def __init__(
+        self,
+        source: str,
+        name: str,
+        *,
+        failures: int = 0,
+        slots: int = 3,
+        free: int = 3,
+        allocated: list[str] | None = None,
+        optional_methods: bool = True,
+    ) -> None:
+        self.source = source
+        self.name = name
+        self.failures = failures
+        self.slots = slots
+        self.free = free
+        self.allocated = allocated or []
+        if optional_methods:
+            self.connection_failures = lambda _address: self.failures
+            self.get_allocations = lambda: SimpleNamespace(
+                adapter=source, slots=self.slots, free=self.free, allocated=self.allocated
+            )
+
+
+def scanner_device(scanner: FakeScanner, rssi: int) -> SimpleNamespace:
+    return SimpleNamespace(
+        scanner=scanner,
+        ble_device=BLEDevice(ADDRESS, "F4", None),
+        advertisement=SimpleNamespace(rssi=rssi),
+    )
+
+
+def one_path() -> list[SimpleNamespace]:
+    return [scanner_device(FakeScanner("local", "hci0"), -60)]
+
+
+def two_paths() -> tuple[FakeScanner, FakeScanner, list[SimpleNamespace]]:
+    near = FakeScanner("aa:01", "ks-samsung")
+    far = FakeScanner("aa:02", "waveshare")
+    return near, far, [scanner_device(near, -67), scanner_device(far, -85)]
+
+
+async def _run_session(
+    coordinator: LepulseScaleCoordinator,
+    outcome: object,
+    *,
+    devices: list[SimpleNamespace] | None = None,
+    script: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+) -> None:
+    async def run(_ble_device: BLEDevice, **kwargs: Any) -> object:
+        if script is not None:
+            await script(kwargs)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    coordinator.client.async_run_session = AsyncMock(side_effect=run)
+    with (
+        patch(
+            "custom_components.lepulse_scale.coordinator.bluetooth.async_ble_device_from_address",
+            return_value=BLEDevice(ADDRESS, "F4", None),
+        ),
+        patch(
+            "custom_components.lepulse_scale.coordinator.bluetooth.async_scanner_devices_by_address",
+            return_value=one_path() if devices is None else devices,
+        ),
     ):
         await coordinator._async_session()
+
+
+def attempts_used(coordinator: LepulseScaleCoordinator) -> int:
+    return coordinator.client.async_run_session.call_args.kwargs["max_attempts"]
 
 
 async def test_failure_logging_is_once_per_outage(
@@ -246,3 +325,265 @@ async def test_failure_logging_is_once_per_outage(
     for _ in range(3):
         await _run_session(coordinator, fail)
     assert len([r for r in ours(caplog) if r.levelno == logging.WARNING]) == 2
+
+
+async def test_one_path_keeps_four_attempts(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    await _run_session(coordinator, SessionResult())
+    assert attempts_used(coordinator) == 4
+    assert coordinator.data.last_session["attempts_allowed"] == 4
+
+
+async def test_two_paths_give_six_attempts(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    _, _, devices = two_paths()
+    await _run_session(coordinator, SessionResult(), devices=devices)
+    assert attempts_used(coordinator) == 6
+    assert coordinator.data.last_session["attempts_allowed"] == 6
+
+
+async def test_path_with_full_slots_is_excluded(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    near, far, devices = two_paths()
+    far.free = 0  # all slots of the second proxy are taken
+    await _run_session(coordinator, SessionResult(), devices=devices)
+    assert attempts_used(coordinator) == 4
+    sources = [p["source"] for p in coordinator.data.last_session["paths"]]
+    assert sources == [near.source]
+
+
+async def test_proxy_without_slot_info_still_counts(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    _, far, devices = two_paths()
+    far.slots = 0  # slots == 0 means "unknown", not "full"
+    far.free = 0
+    await _run_session(coordinator, SessionResult(), devices=devices)
+    assert attempts_used(coordinator) == 6
+
+
+async def test_no_device_or_ble_device_does_not_connect(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    await _run_session(coordinator, SessionResult(), devices=[])
+    coordinator.client.async_run_session.assert_not_called()
+    assert coordinator.data.last_session["error"] == "no_connectable_path"
+    assert not coordinator.policy.in_progress
+
+
+async def test_all_slots_full_still_connects_with_base_attempts(
+    hass: HomeAssistant, mock_entry: MockConfigEntry, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="custom_components.lepulse_scale.coordinator")
+    coordinator = await make(hass, mock_entry)
+    near, far, devices = two_paths()
+    near.free = far.free = 0  # a slot may free up while we retry
+    await _run_session(coordinator, SessionResult(), devices=devices)
+    assert attempts_used(coordinator) == 4
+    assert coordinator.data.last_session["error"] is None
+    assert [p["source"] for p in coordinator.data.last_session["paths"]] == ["aa:01", "aa:02"]
+    debug = [r.getMessage() for r in ours(caplog) if r.levelno == logging.DEBUG]
+    assert any("full slots" in m for m in debug)
+
+
+async def test_last_session_records_paths_failures_and_route(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    near, far, devices = two_paths()
+
+    async def script(kwargs: dict[str, Any]) -> None:
+        near.failures += 2  # best proxy failed twice, then the other one connected
+        far.allocated.append(ADDRESS)
+        kwargs["on_connected"]()
+
+    await _run_session(coordinator, SessionResult(), devices=devices, script=script)
+    last = coordinator.data.last_session
+    assert [p["source"] for p in last["paths"]] == ["aa:01", "aa:02"]
+    assert last["paths"][0] == {
+        "source": "aa:01",
+        "name": "ks-samsung",
+        "rssi": -67,
+        "failures": 0,
+        "slots": 3,
+        "free": 3,
+    }
+    assert last["failed_paths"] == [{"source": "aa:01", "name": "ks-samsung", "failed": 2}]
+    assert last["connected_via"] == {"source": "aa:02", "name": "waveshare"}
+    assert last["attempts_allowed"] == 6
+
+
+async def test_info_when_not_connected_via_best_path(
+    hass: HomeAssistant, mock_entry: MockConfigEntry, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="custom_components.lepulse_scale.coordinator")
+    coordinator = await make(hass, mock_entry)
+    near, far, devices = two_paths()
+
+    async def via(scanner: FakeScanner, kwargs: dict[str, Any]) -> None:
+        scanner.allocated.append(ADDRESS)
+        kwargs["on_connected"]()
+
+    await _run_session(coordinator, SessionResult(), devices=devices, script=lambda k: via(near, k))
+    assert not [r for r in ours(caplog) if r.levelno == logging.INFO]
+    debug = [r.getMessage() for r in ours(caplog) if r.levelno == logging.DEBUG]
+    assert any("ks-samsung" in m and "6 attempts" in m for m in debug)
+
+    near.allocated.clear()
+    await _run_session(coordinator, SessionResult(), devices=devices, script=lambda k: via(far, k))
+    infos = [r.getMessage() for r in ours(caplog) if r.levelno == logging.INFO]
+    assert len(infos) == 1
+    assert "waveshare" in infos[0]
+    assert "ks-samsung" in infos[0]
+
+
+async def test_info_only_when_route_changes(
+    hass: HomeAssistant, mock_entry: MockConfigEntry, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="custom_components.lepulse_scale.coordinator")
+    coordinator = await make(hass, mock_entry)
+    near, far, devices = two_paths()
+
+    async def via(scanner: FakeScanner, kwargs: dict[str, Any]) -> None:
+        near.allocated.clear()
+        far.allocated.clear()
+        scanner.allocated.append(ADDRESS)
+        kwargs["on_connected"]()
+
+    def infos() -> list[str]:
+        return [r.getMessage() for r in ours(caplog) if r.levelno == logging.INFO]
+
+    for _ in range(2):  # same non-strongest route twice: one line
+        await _run_session(
+            coordinator, SessionResult(), devices=devices, script=lambda k: via(far, k)
+        )
+    assert len(infos()) == 1
+
+    await _run_session(coordinator, SessionResult(), devices=devices, script=lambda k: via(near, k))
+    await _run_session(coordinator, SessionResult(), devices=devices, script=lambda k: via(far, k))
+    assert len(infos()) == 2  # back on the non-strongest route after a change
+
+
+async def test_warning_names_both_proxies(
+    hass: HomeAssistant, mock_entry: MockConfigEntry, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="custom_components.lepulse_scale.coordinator")
+    coordinator = await make(hass, mock_entry)
+    near, far, devices = two_paths()
+
+    async def fail_everywhere(_kwargs: dict[str, Any]) -> None:
+        near.failures += 3
+        far.failures += 1
+
+    for _ in range(3):
+        await _run_session(
+            coordinator,
+            ScaleConnectionError("connect failed: boom"),
+            devices=devices,
+            script=fail_everywhere,
+        )
+    warnings = [r.getMessage() for r in ours(caplog) if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "paths: ks-samsung (-67 dBm, +3 failed), waveshare (-85 dBm, +1 failed)" in warnings[0]
+    assert "last heard via" not in warnings[0]
+    assert coordinator.data.last_session["error"] == "connect failed: boom"
+
+
+async def test_scanner_without_optional_methods_does_not_break_session(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    bare = FakeScanner("old", "old-scanner", optional_methods=False)
+    devices = [scanner_device(bare, -70), scanner_device(FakeScanner("x", "x"), -80)]
+
+    async def script(kwargs: dict[str, Any]) -> None:
+        kwargs["on_connected"]()
+
+    await _run_session(coordinator, SessionResult(), devices=devices, script=script)
+    last = coordinator.data.last_session
+    assert last["error"] is None
+    assert last["paths"][0] == {
+        "source": "old",
+        "name": "old-scanner",
+        "rssi": -70,
+        "failures": None,
+        "slots": None,
+        "free": None,
+    }
+    assert last["failed_paths"] == []
+    assert last["connected_via"] is None
+    assert attempts_used(coordinator) == 6
+
+
+async def test_scanner_methods_returning_garbage_do_not_break_session(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    scanner = FakeScanner("odd", "odd")
+    scanner.get_allocations = lambda: None
+    scanner.connection_failures = lambda _address: 1 / 0
+    await _run_session(
+        coordinator, ScaleConnectionError("x"), devices=[scanner_device(scanner, -50)]
+    )
+    last = coordinator.data.last_session
+    assert last["paths"][0]["failures"] is None
+    assert last["paths"][0]["slots"] is None
+    assert last["failed_paths"] == []
+
+
+async def test_session_cancelled_while_connecting_ends_cleanly(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    started = asyncio.Event()
+
+    async def hang(_kwargs: dict[str, Any]) -> None:
+        started.set()
+        await asyncio.sleep(CONNECT_BUDGET)
+
+    coordinator.policy.session_started(0.0)
+    task = asyncio.create_task(_run_session(coordinator, SessionResult(), script=hang))
+    await started.wait()
+    assert coordinator.data.connected
+    assert coordinator.policy.in_progress  # guards against a parallel second session
+
+    task.cancel()  # what unloading the entry does to its background tasks
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not coordinator.policy.in_progress
+    assert not coordinator.data.connected
+
+
+async def test_diagnostics_with_paths_are_json_serializable(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    hass.config.components.update({"bluetooth", "bluetooth_adapters"})
+    mock_entry.add_to_hass(hass)
+    with patch(
+        "custom_components.lepulse_scale.coordinator.LepulseScaleCoordinator.async_start",
+        return_value=lambda: None,
+    ):
+        assert await hass.config_entries.async_setup(mock_entry.entry_id)
+        await hass.async_block_till_done()
+    coordinator = mock_entry.runtime_data
+    near, far, devices = two_paths()
+
+    async def script(kwargs: dict[str, Any]) -> None:
+        near.failures += 2
+        far.allocated.append(ADDRESS)
+        kwargs["on_connected"]()
+
+    await _run_session(coordinator, SessionResult(), devices=devices, script=script)
+    diag = await async_get_config_entry_diagnostics(hass, mock_entry)
+    last = json.loads(json.dumps(diag))["last_session"]
+    assert len(last["paths"]) == 2
+    assert last["failed_paths"][0]["failed"] == 2
+    assert last["connected_via"]["name"] == "waveshare"

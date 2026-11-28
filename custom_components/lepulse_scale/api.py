@@ -20,6 +20,7 @@ from .const import (
     CHAR_RESULT_UUID,
     CHAR_WRITE_UUID,
     CONNECT_ATTEMPTS,
+    CONNECT_BUDGET,
     IDLE_TIMEOUT,
     RESULT_GRACE,
     SESSION_TIMEOUT,
@@ -77,6 +78,8 @@ class LepulseScaleClient:
         user_data: UserData | None,
         on_live: Callable[[protocol.LiveWeight], None],
         on_reading: Callable[[protocol.Reading], None],
+        max_attempts: int = CONNECT_ATTEMPTS,
+        on_connected: Callable[[], None] | None = None,
     ) -> SessionResult:
         """Connect, run the protocol and disconnect again."""
         result = SessionResult()
@@ -89,17 +92,25 @@ class LepulseScaleClient:
             queue.put_nowait(bytes(data))
 
         try:
-            client = await establish_connection(
-                BleakClientWithServiceCache,
-                ble_device,
-                ble_device.name or self.address,
-                disconnected_callback=_on_disconnect,
-                max_attempts=CONNECT_ATTEMPTS,
-            )
+            async with asyncio.timeout(CONNECT_BUDGET) as budget:
+                client = await establish_connection(
+                    BleakClientWithServiceCache,
+                    ble_device,
+                    ble_device.name or self.address,
+                    disconnected_callback=_on_disconnect,
+                    max_attempts=max_attempts,
+                )
         except (BleakError, TimeoutError) as err:
-            raise ScaleConnectionError(f"connect failed: {err}") from err
+            if budget.expired():
+                raise ScaleConnectionError(f"connect budget {CONNECT_BUDGET:g} s exceeded") from err
+            raise ScaleConnectionError(f"connect failed: {str(err) or type(err).__name__}") from err
 
         try:
+            if on_connected is not None:
+                try:
+                    on_connected()
+                except Exception:
+                    _LOGGER.debug("on_connected callback failed", exc_info=True)
             # Same subscription order as the vendor app: indications, then notify
             await client.start_notify(CHAR_RESULT_UUID, _on_notify)
             await client.start_notify(CHAR_LIVE_UUID, _on_notify)

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from custom_components.lepulse_scale.connect_policy import ConnectPolicy
+import pytest
+
+from custom_components.lepulse_scale.connect_policy import ConnectPolicy, connect_attempts
 
 
 def make() -> ConnectPolicy:
@@ -85,3 +87,11 @@ def test_invisible_scale_never_connects() -> None:
     policy = make()
     assert not policy.should_connect(1000, visible=False)
     assert policy.as_dict()["in_progress"] is False
+
+
+@pytest.mark.parametrize(
+    ("paths", "attempts"),
+    [(0, 4), (1, 4), (2, 6), (3, 8), (4, 8), (10, 8)],
+)
+def test_connect_attempts_grow_with_paths(paths: int, attempts: int) -> None:
+    assert connect_attempts(paths) == attempts
