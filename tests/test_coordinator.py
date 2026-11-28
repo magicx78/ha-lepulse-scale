@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
+import logging
+from unittest.mock import AsyncMock, patch
+
+from bleak.backends.device import BLEDevice
+from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
+import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lepulse_scale import protocol
+from custom_components.lepulse_scale.api import ScaleConnectionError, SessionResult
+from custom_components.lepulse_scale.const import CONNECT_ATTEMPTS
 from custom_components.lepulse_scale.coordinator import LepulseScaleCoordinator
+
+from .conftest import ADDRESS, make_service_info
 
 NOW = 1_780_000_000.0  # 2026-05-28
 
@@ -175,3 +185,64 @@ async def test_no_body_values_ever_stays_empty(
     m = coordinator.async_handle_reading(reading(60.0), now=NOW)
     assert m.body is None
     assert m.body_timestamp is None
+
+
+def test_connect_attempts_use_bleak_default() -> None:
+    assert CONNECT_ATTEMPTS == 4
+
+
+async def test_advertisement_records_source(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    assert coordinator.last_source is None
+    info = make_service_info()
+    info.source = "proxy-1"
+    with patch.object(coordinator, "_async_maybe_connect"):
+        coordinator._async_on_advertisement(info, bluetooth.BluetoothChange.ADVERTISEMENT)
+    assert coordinator.last_source == "proxy-1"
+    assert coordinator.last_rssi == -60
+
+
+def ours(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.name == "custom_components.lepulse_scale.coordinator"]
+
+
+async def _run_session(coordinator: LepulseScaleCoordinator, outcome: object) -> None:
+    run = AsyncMock(side_effect=[outcome] if isinstance(outcome, Exception) else None)
+    if not isinstance(outcome, Exception):
+        run.return_value = outcome
+    coordinator.client.async_run_session = run
+    with patch(
+        "custom_components.lepulse_scale.coordinator.bluetooth.async_ble_device_from_address",
+        return_value=BLEDevice(ADDRESS, "F4", None),
+    ):
+        await coordinator._async_session()
+
+
+async def test_failure_logging_is_once_per_outage(
+    hass: HomeAssistant, mock_entry: MockConfigEntry, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="custom_components.lepulse_scale.coordinator")
+    coordinator = await make(hass, mock_entry)
+    fail = ScaleConnectionError("connect failed: boom")
+
+    for _ in range(2):
+        await _run_session(coordinator, fail)
+    assert not [r for r in ours(caplog) if r.levelno >= logging.WARNING]
+
+    for _ in range(4):
+        await _run_session(coordinator, fail)
+    warnings = [r for r in ours(caplog) if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "boom" in warnings[0].getMessage()
+
+    await _run_session(coordinator, SessionResult())
+    await _run_session(coordinator, SessionResult())
+    infos = [r for r in ours(caplog) if r.levelno == logging.INFO]
+    assert len(infos) == 1
+
+    # A new outage warns again
+    for _ in range(3):
+        await _run_session(coordinator, fail)
+    assert len([r for r in ours(caplog) if r.levelno == logging.WARNING]) == 2

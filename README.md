@@ -88,6 +88,9 @@ Das Bluetooth-Protokoll wurde aus einem Mitschnitt der Hersteller-App mit einer 
 - Ein Bluetooth-Adapter, den Home Assistant nutzen kann, oder ein **ESPHome-Bluetooth-Proxy** mit aktiven Verbindungen in Reichweite der Waage – die Integration muss sich mit der Waage verbinden, das Gewicht steht nicht im Funksignal
 - Eine Lepulse Lescale F4 (FI2016LB)
 
+> [!NOTE]
+> Die Waage braucht einen **aktiven (verbindungsfähigen)** Bluetooth-Proxy oder -Adapter in Reichweite. Manche Display-Boards, die als Proxy arbeiten, hören die Waage zwar, schaffen aber keine Verbindung. Dann hilft ein weiterer Proxy oder Adapter näher an der Waage. Seit 0.1.2 steht in der Diagnose, über welchen Scanner die Waage zuletzt gehört wurde.
+
 ### Über HACS
 
 [![Repository in HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=magicx78&repository=ha-lepulse-scale&category=integration)
@@ -149,7 +152,7 @@ Die Protokoll-Fakten stammen aus einem HCI-Mitschnitt der Hersteller-App und wur
 
 ## English
 
-Local Bluetooth integration for the **Lepulse Lescale F4** body scale (ICOMON FI2016LB, Fitdays app family), via a local adapter or ESPHome Bluetooth proxies, no cloud. It provides weight and estimated body composition per person. Every weigh-in is assigned automatically to the person with the closest reference weight (tolerance ±8 kg, weigh-ins under 20 kg ignored); others go to *Last unassigned measurement*. **Close the Fitdays app** before weighing, otherwise it holds the connection and the scale is invisible to Home Assistant. Body values are estimates from published BIA equations, not medical data. Install via HACS as a custom repository (category *Integration*), then add one person per user. Protocol details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
+Local Bluetooth integration for the **Lepulse Lescale F4** body scale (ICOMON FI2016LB, Fitdays app family), via a local adapter or ESPHome Bluetooth proxies, no cloud. It provides weight and estimated body composition per person. Every weigh-in is assigned automatically to the person with the closest reference weight (tolerance ±8 kg, weigh-ins under 20 kg ignored); others go to *Last unassigned measurement*. **Close the Fitdays app** before weighing, otherwise it holds the connection and the scale is invisible to Home Assistant. Body values are estimates from published BIA equations, not medical data. Install via HACS as a custom repository (category *Integration*), then add one person per user. The scale needs an active (connectable) Bluetooth proxy or adapter in range; some display boards acting as proxies hear the scale but fail to connect. Protocol details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ---
 
