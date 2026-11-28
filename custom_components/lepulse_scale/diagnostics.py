@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 import logging
+import time
 from typing import Any
 
 from homeassistant.components import bluetooth
@@ -69,7 +70,7 @@ async def async_get_config_entry_diagnostics(
         else None,
         "connected": data.connected,
         "last_session": data.last_session,
-        "policy": coordinator.policy.as_dict(),
+        "policy": coordinator.policy.as_dict(time.monotonic()),
         "last_rssi": coordinator.last_rssi,
         "last_source": coordinator.last_source,
         "last_scanner": _scanner_name(hass, coordinator.last_source),

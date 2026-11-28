@@ -67,14 +67,14 @@ Am Gerät der Waage selbst gibt es zusätzlich **Live-Gewicht** und **Letzte nic
 
 ### 📶 Verbindungsstrategie
 
-Die Waage sendet auch im Ruhezustand. Darum verbindet sich die Integration nicht bei jedem Signal:
+Die Waage sendet nur kurz, solange sie wach ist: Wer sie antippt oder betritt, löst einen Funk-Schub von etwa 13 s aus, danach schweigt sie wieder und nimmt auch keine Verbindung an. Home Assistant gibt wiederholte, identische Funkpakete nicht weiter. Darum fragt die Integration alle 2 s ab, wann das letzte Paket der Waage gehört wurde, und verbindet sich nur, solange die Waage sendet (letztes Paket höchstens 15 s alt):
 
-1. **Aufwachen:** Nach mindestens 30 s Funkstille wird sofort verbunden (höchstens alle 10 s).
-2. **Nachsehen:** Solange die Waage sichtbar ist, alle 30 s. Nach Verbindungen, bei denen niemand auf der Waage stand, wächst die Pause bis auf 10 min; sobald wieder Gewicht kommt, sind es wieder 30 s.
-3. **Pause:** 120 s nach einer fertigen Messung.
-4. **Sitzung:** Jede Nachricht der Waage wird bestätigt, und die Nutzerdaten werden gesendet. Die Sitzung endet 3 s nach dem Ergebnis, nach 20 s ohne Gewicht oder spätestens nach 90 s.
+1. **Aufwachen:** Kommt nach mindestens 30 s Funkstille wieder ein Paket, wird sofort verbunden (höchstens alle 10 s), auch während der Pause nach einer Messung. Die Probe-Pause springt dabei wieder auf 30 s.
+2. **Nachsehen:** Solange die Waage weiter sendet, alle 30 s. Nach Verbindungen, bei denen niemand auf der Waage stand, wächst die Pause bis auf 10 min; sobald wieder Gewicht kommt, sind es wieder 30 s.
+3. **Pause:** 120 s nach einer fertigen Messung, außer die Waage wird erneut geweckt.
+4. **Sitzung:** Jede Nachricht der Waage wird bestätigt, und die Nutzerdaten werden gesendet. Die Sitzung endet 3 s nach dem Ergebnis, nach 20 s ohne Gewicht oder spätestens nach 90 s. Eine laufende Verbindung wird nicht abgebrochen, wenn die Waage zwischendurch schweigt.
 
-Messungen während einer Pause gehen nicht verloren: Die Waage speichert sie und liefert sie bei der nächsten Verbindung nach.
+Schläft die Waage, zählt das nicht als Fehler (keine Warnung, keine längere Pause). Messungen während einer Pause gehen nicht verloren: Die Waage speichert sie und liefert sie bei der nächsten Verbindung nach.
 
 ### 🔬 Protokoll
 
