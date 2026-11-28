@@ -182,11 +182,37 @@ async def test_connect_budget_ends_in_connection_error() -> None:
     with (
         patch.object(api, "establish_connection", hang),
         patch.object(api, "CONNECT_BUDGET", 0.05),
-        pytest.raises(api.ScaleConnectionError, match="connect failed"),
+        pytest.raises(api.ScaleConnectionError, match=r"connect budget 0\.05 s exceeded"),
     ):
         await api.LepulseScaleClient(DEVICE.address).async_run_session(
             DEVICE, user_data=None, on_live=print, on_reading=print
         )
+
+
+async def test_connect_error_without_message_names_its_type() -> None:
+    with (
+        patch.object(api, "establish_connection", AsyncMock(side_effect=TimeoutError())),
+        pytest.raises(api.ScaleConnectionError, match="connect failed: TimeoutError"),
+    ):
+        await api.LepulseScaleClient(DEVICE.address).async_run_session(
+            DEVICE, user_data=None, on_live=print, on_reading=print
+        )
+
+
+async def test_failing_on_connected_does_not_drop_the_session() -> None:
+    def broken() -> None:
+        raise RuntimeError("diagnostics bug")
+
+    client = FakeClient([A1, A2_SETTLING, A3_FULL])
+    with (
+        patch.object(api, "establish_connection", AsyncMock(return_value=client)),
+        patch.object(api, "RESULT_GRACE", 0.05),
+        patch.object(api, "IDLE_TIMEOUT", 0.3),
+    ):
+        result = await api.LepulseScaleClient(DEVICE.address).async_run_session(
+            DEVICE, user_data=None, on_live=print, on_reading=print, on_connected=broken
+        )
+    assert result.got_result
 
 
 async def test_cancel_while_connecting_is_not_swallowed() -> None:

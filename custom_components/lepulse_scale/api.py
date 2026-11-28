@@ -92,7 +92,7 @@ class LepulseScaleClient:
             queue.put_nowait(bytes(data))
 
         try:
-            async with asyncio.timeout(CONNECT_BUDGET):
+            async with asyncio.timeout(CONNECT_BUDGET) as budget:
                 client = await establish_connection(
                     BleakClientWithServiceCache,
                     ble_device,
@@ -101,11 +101,16 @@ class LepulseScaleClient:
                     max_attempts=max_attempts,
                 )
         except (BleakError, TimeoutError) as err:
-            raise ScaleConnectionError(f"connect failed: {err or type(err).__name__}") from err
+            if budget.expired():
+                raise ScaleConnectionError(f"connect budget {CONNECT_BUDGET:g} s exceeded") from err
+            raise ScaleConnectionError(f"connect failed: {str(err) or type(err).__name__}") from err
 
         try:
             if on_connected is not None:
-                on_connected()
+                try:
+                    on_connected()
+                except Exception:
+                    _LOGGER.debug("on_connected callback failed", exc_info=True)
             # Same subscription order as the vendor app: indications, then notify
             await client.start_notify(CHAR_RESULT_UUID, _on_notify)
             await client.start_notify(CHAR_LIVE_UUID, _on_notify)

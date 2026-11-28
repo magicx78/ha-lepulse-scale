@@ -22,10 +22,10 @@ from .api import LepulseScaleClient, ScaleConnectionError, SessionResult, UserDa
 from .connect_paths import (
     ConnectPath,
     best_path,
+    build_paths,
     connected_path,
     describe,
     failed_paths,
-    usable_paths,
 )
 from .connect_policy import ConnectPolicy, connect_attempts
 from .const import (
@@ -213,6 +213,7 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         self.last_source: str | None = None
         self._failed_sessions = 0
         self._connected_via: ConnectPath | None = None
+        self._last_route: str | None = None  # source of the last known successful route
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{STORAGE_KEY}.{entry.entry_id}"
         )
@@ -368,9 +369,13 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         self._connected_via = connected_path(paths, self.address)
 
     def _log_route(self, paths: list[ConnectPath]) -> None:
-        """Tell at info level when the connection did not use the strongest proxy."""
+        """Tell at info level when the route changed to a proxy that is not the strongest."""
         via, best = self._connected_via, best_path(paths)
-        if via is not None and best is not None and via.source != best.source:
+        if via is None:
+            return
+        changed = via.source != self._last_route
+        self._last_route = via.source
+        if changed and best is not None and via.source != best.source:
             _LOGGER.info(
                 "Connected to %s via %s, not via the strongest path %s (%s dBm)",
                 self.address,
@@ -391,14 +396,19 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
             devices = bluetooth.async_scanner_devices_by_address(
                 self.hass, self.address, connectable=True
             )
-            paths = usable_paths(devices, self.address)
+            paths = build_paths(devices, self.address)
+            usable = [path for path in paths if path.usable]
+            if usable:
+                paths = usable  # proxies with every slot taken only distract
+            elif paths:
+                _LOGGER.debug("All proxies for %s report full slots, trying anyway", self.address)
             ble_device = bluetooth.async_ble_device_from_address(
                 self.hass, self.address, connectable=True
             )
             if ble_device is None or not paths:
                 error = "no_connectable_path"
                 return
-            attempts = connect_attempts(len(paths))
+            attempts = connect_attempts(len(usable))
             _LOGGER.debug(
                 "Connecting to %s, paths: %s, up to %d attempts",
                 self.address,

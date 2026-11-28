@@ -87,10 +87,10 @@ def path_from_device(device: Any, address: str) -> ConnectPath:
     )
 
 
-def usable_paths(devices: Iterable[Any], address: str) -> list[ConnectPath]:
-    """Return the paths worth connecting through, strongest signal first."""
+def build_paths(devices: Iterable[Any], address: str) -> list[ConnectPath]:
+    """Return a path per scanner device, strongest signal first."""
     paths = [path_from_device(device, address) for device in devices]
-    return sorted((p for p in paths if p.usable), key=_signal, reverse=True)
+    return sorted(paths, key=_signal, reverse=True)
 
 
 def _signal(path: ConnectPath) -> int:
