@@ -47,7 +47,12 @@ POLICY_TICK: Final = 15.0
 IDLE_TIMEOUT: Final = 20.0
 SESSION_TIMEOUT: Final = 90.0
 RESULT_GRACE: Final = 3.0
-CONNECT_ATTEMPTS: Final = 4  # bleak-retry-connector default
+CONNECT_ATTEMPTS: Final = 4  # bleak-retry-connector default, used with one path
+# Home Assistant re-ranks the proxies on every attempt and gives the next one a
+# turn after two failures, so each extra connectable proxy needs two more attempts
+CONNECT_ATTEMPTS_PER_EXTRA_PATH: Final = 2
+CONNECT_ATTEMPTS_MAX: Final = 8
+CONNECT_BUDGET: Final = 180.0  # hard cap on the whole connect phase
 FAILURES_BEFORE_WARNING: Final = 3
 
 # Plausibility gates

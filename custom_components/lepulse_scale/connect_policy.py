@@ -24,7 +24,17 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import logging
 
+from .const import CONNECT_ATTEMPTS, CONNECT_ATTEMPTS_MAX, CONNECT_ATTEMPTS_PER_EXTRA_PATH
+
 _LOGGER = logging.getLogger(__name__)
+
+
+def connect_attempts(paths: int) -> int:
+    """Return how many connect attempts to allow with this many usable proxies."""
+    extra_paths = max(paths, 1) - 1
+    return min(
+        CONNECT_ATTEMPTS + extra_paths * CONNECT_ATTEMPTS_PER_EXTRA_PATH, CONNECT_ATTEMPTS_MAX
+    )
 
 
 @dataclass(slots=True)

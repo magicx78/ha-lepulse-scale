@@ -19,7 +19,15 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from . import body, protocol
 from .api import LepulseScaleClient, ScaleConnectionError, SessionResult, UserData
-from .connect_policy import ConnectPolicy
+from .connect_paths import (
+    ConnectPath,
+    best_path,
+    connected_path,
+    describe,
+    failed_paths,
+    usable_paths,
+)
+from .connect_policy import ConnectPolicy, connect_attempts
 from .const import (
     CONF_BIRTH_YEAR,
     CONF_HEIGHT,
@@ -204,6 +212,7 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         self.last_rssi: int | None = None
         self.last_source: str | None = None
         self._failed_sessions = 0
+        self._connected_via: ConnectPath | None = None
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{STORAGE_KEY}.{entry.entry_id}"
         )
@@ -328,7 +337,9 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         )
         return UserData(current=current[1], all_users=[u for _, u in users])
 
-    def _log_session_failure(self, err: ScaleConnectionError) -> None:
+    def _log_session_failure(
+        self, err: ScaleConnectionError, paths: list[ConnectPath], failed: dict[str, int]
+    ) -> None:
         """Warn once when sessions keep failing, debug for the rest."""
         self._failed_sessions += 1
         level = logging.DEBUG
@@ -336,10 +347,10 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
             level = logging.WARNING
         _LOGGER.log(
             level,
-            "Session with %s failed (%d in a row, last heard via %s): %s",
+            "Session with %s failed (%d in a row, paths: %s): %s",
             self.address,
             self._failed_sessions,
-            self.last_source,
+            describe(paths, failed),
             err,
         )
 
@@ -351,17 +362,49 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
             _LOGGER.info("Session with %s works again", self.address)
         self._failed_sessions = 0
 
+    @callback
+    def _async_on_connected(self, paths: list[ConnectPath]) -> None:
+        """Remember which proxy holds the connection (best effort)."""
+        self._connected_via = connected_path(paths, self.address)
+
+    def _log_route(self, paths: list[ConnectPath]) -> None:
+        """Tell at info level when the connection did not use the strongest proxy."""
+        via, best = self._connected_via, best_path(paths)
+        if via is not None and best is not None and via.source != best.source:
+            _LOGGER.info(
+                "Connected to %s via %s, not via the strongest path %s (%s dBm)",
+                self.address,
+                via.name,
+                best.name,
+                best.rssi,
+            )
+
     async def _async_session(self) -> None:
         """Run one BLE session and feed the policy with the outcome."""
         result: SessionResult | None = None
         error: str | None = None
+        paths: list[ConnectPath] = []
+        failed: dict[str, int] = {}
+        attempts: int | None = None
+        self._connected_via = None
         try:
+            devices = bluetooth.async_scanner_devices_by_address(
+                self.hass, self.address, connectable=True
+            )
+            paths = usable_paths(devices, self.address)
             ble_device = bluetooth.async_ble_device_from_address(
                 self.hass, self.address, connectable=True
             )
-            if ble_device is None:
+            if ble_device is None or not paths:
                 error = "no_connectable_path"
                 return
+            attempts = connect_attempts(len(paths))
+            _LOGGER.debug(
+                "Connecting to %s, paths: %s, up to %d attempts",
+                self.address,
+                describe(paths, {}),
+                attempts,
+            )
             self.data.connected = True
             self.async_update_listeners()
             result = await self.client.async_run_session(
@@ -369,11 +412,16 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
                 user_data=self._user_data(),
                 on_live=self._on_live,
                 on_reading=self._on_reading,
+                max_attempts=attempts,
+                on_connected=lambda: self._async_on_connected(paths),
             )
         except ScaleConnectionError as err:
             error = str(err)
-            self._log_session_failure(err)
+            failed = failed_paths(paths, self.address)
+            self._log_session_failure(err, paths, failed)
         else:
+            failed = failed_paths(paths, self.address)
+            self._log_route(paths)
             self._log_session_ok(result)
         finally:
             self.policy.session_finished(
@@ -386,6 +434,7 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
             self.data.connected = False
             self.data.live_weight_kg = None
             self.data.live_state = None
+            via = self._connected_via
             self.data.last_session = {
                 "ended": datetime.now(UTC).isoformat(),
                 "error": error,
@@ -395,6 +444,14 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
                 "bad_frames": result.bad_frames if result else 0,
                 "readings": len(result.readings) if result else 0,
                 "saw_weight": bool(result and result.saw_weight),
+                "paths": [path.as_dict() for path in paths],
+                "attempts_allowed": attempts,
+                "failed_paths": [
+                    {"source": p.source, "name": p.name, "failed": failed[p.source]}
+                    for p in paths
+                    if p.source in failed
+                ],
+                "connected_via": {"source": via.source, "name": via.name} if via else None,
             }
             self.async_set_updated_data(self.data)
 

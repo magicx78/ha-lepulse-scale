@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.3 - 2026-11-28
+
+### Changed
+
+* With several connectable Bluetooth proxies or adapters in range, the number
+  of connect attempts grows with them (4 for one, 6 for two, 8 for three or
+  more), so Home Assistant gives each proxy a turn before the session fails.
+  Proxies with all connection slots taken are not counted.
+* The whole connect phase is capped at 180 s.
+* The failure warning lists the candidate proxies with signal strength and new
+  failed connects (`paths: ...`) instead of "last heard via", which named the
+  proxy that last heard the scale, not the one used to connect.
+
+### Added
+
+* Diagnostics: the last session shows `paths`, `attempts_allowed`,
+  `failed_paths` and `connected_via`. Failure counts and the connected proxy
+  need a Home Assistant with a recent habluetooth; otherwise they stay empty.
+* Info message when the connection did not go through the strongest proxy.
+
 ## 0.1.2 - 2026-11-28
 
 ### Changed
