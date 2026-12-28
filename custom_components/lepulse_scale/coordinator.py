@@ -120,6 +120,20 @@ class Measurement:
         )
 
 
+def _restore_measurement(raw: Any) -> Measurement | None:
+    """Restore one stored record; a damaged one must not block the whole setup."""
+    try:
+        return Measurement.from_dict(raw)
+    except (AttributeError, KeyError, TypeError, ValueError) as err:
+        _LOGGER.warning("Ignoring a damaged stored measurement (%s)", type(err).__name__)
+        return None
+
+
+def measurement_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
+    """Return the store with the measurements of a config entry."""
+    return Store(hass, STORAGE_VERSION, f"{STORAGE_KEY}.{entry_id}")
+
+
 @dataclass(slots=True)
 class ScaleData:
     """Everything the entities read."""
@@ -222,9 +236,10 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         self._was_connected = False
         self._last_packet_time: float | None = None
         self._last_route: str | None = None  # source of the last known successful route
-        self._store: Store[dict[str, Any]] = Store(
-            hass, STORAGE_VERSION, f"{STORAGE_KEY}.{entry.entry_id}"
-        )
+        self._store = measurement_store(hass, entry.entry_id)
+        # Profile weight each person had when their reference was last settled; a
+        # different one in the profile means the user corrected it afterwards
+        self._settled_initial: dict[str, float | None] = {}
         self.data = ScaleData()
 
     @property
@@ -241,15 +256,35 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         """Return the profile with this id."""
         return next((p for p in self.profiles if p.person_id == person_id), None)
 
+    def reference_kg(self, person: PersonProfile) -> float | None:
+        """Weight that new weigh-ins of this person are compared with.
+
+        Normally the last assigned weigh-in. If the approximate weight in the profile
+        was changed since then, that one counts until the next assigned weigh-in.
+        """
+        last = self.data.measurements.get(person.person_id)
+        if last is None:
+            return person.initial_weight_kg
+        initial = person.initial_weight_kg
+        if initial is not None and initial != self._settled_initial.get(person.person_id, initial):
+            return initial
+        return last.weight_kg
+
     async def _async_setup(self) -> None:
         """Load stored measurements (called once by first refresh)."""
         stored = await self._store.async_load() or {}
         known = {p.person_id for p in self.profiles}
         for person_id, raw in stored.get("measurements", {}).items():
-            if person_id in known:
-                self.data.measurements[person_id] = Measurement.from_dict(raw)
+            if person_id in known and (restored := _restore_measurement(raw)):
+                self.data.measurements[person_id] = restored
         if raw_unassigned := stored.get("unassigned"):
-            self.data.unassigned = Measurement.from_dict(raw_unassigned)
+            self.data.unassigned = _restore_measurement(raw_unassigned)
+        settled = stored.get("settled_initial", {})
+        self._settled_initial = {
+            p.person_id: settled.get(p.person_id, p.initial_weight_kg) for p in self.profiles
+        }
+        if self._settled_initial != settled:
+            self._store.async_delay_save(self._stored_payload, 1.0)
 
     async def _async_update_data(self) -> ScaleData:
         """Nothing to poll; data is pushed by BLE sessions."""
@@ -259,7 +294,12 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         return {
             "measurements": {pid: asdict(m) for pid, m in self.data.measurements.items()},
             "unassigned": asdict(self.data.unassigned) if self.data.unassigned else None,
+            "settled_initial": dict(self._settled_initial),
         }
+
+    async def async_save(self) -> None:
+        """Write pending measurements now; a reload would otherwise read the old file."""
+        await self._store.async_save(self._stored_payload())
 
     @callback
     def async_start(self) -> CALLBACK_TYPE:
@@ -269,7 +309,9 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
                 self.hass,
                 self._async_on_advertisement,
                 bluetooth.BluetoothCallbackMatcher(address=self.address, connectable=True),
-                bluetooth.BluetoothScanningMode.ACTIVE,
+                # Everything needed is in the plain advertisement; ACTIVE would make
+                # Home Assistant schedule extra active scans on every proxy
+                bluetooth.BluetoothScanningMode.PASSIVE,
             ),
             bluetooth.async_track_unavailable(
                 self.hass, self._async_on_unavailable, self.address, connectable=True
@@ -340,8 +382,6 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         for person in self.profiles:
             if not 1 <= person.height_cm <= 255:
                 continue
-            last = self.data.measurements.get(person.person_id)
-            weight = last.weight_kg if last else person.initial_weight_kg
             users.append(
                 (
                     person,
@@ -349,7 +389,7 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
                         height_cm=person.height_cm,
                         age=person.age(),
                         male=person.male,
-                        weight_kg=weight,
+                        weight_kg=self.reference_kg(person),
                     ),
                 )
             )
@@ -362,7 +402,10 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
                 m.timestamp if (m := self.data.measurements.get(item[0].person_id)) else 0
             ),
         )
-        return UserData(current=current[1], all_users=[u for _, u in users])
+        # The list has only three places. The current user must be in it, and comes first
+        # like in the vendor app (0xB1 names slot 1)
+        others = [user for person, user in users if person is not current[0]]
+        return UserData(current=current[1], all_users=[current[1], *others])
 
     def _log_session_failure(
         self, err: ScaleConnectionError, paths: list[ConnectPath], failed: dict[str, int]
@@ -394,6 +437,8 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         """Remember which proxy holds the connection (best effort)."""
         self._was_connected = True
         self._connected_via = connected_path(paths, self.address)
+        self.data.connected = True
+        self.async_update_listeners()
 
     def _log_route(self, paths: list[ConnectPath]) -> None:
         """Tell at info level when the route changed to a proxy that is not the strongest."""
@@ -445,8 +490,6 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
                 describe(paths, {}),
                 attempts,
             )
-            self.data.connected = True
-            self.async_update_listeners()
             result = await self.client.async_run_session(
                 ble_device,
                 user_data=self._user_data(),
@@ -460,6 +503,10 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
             connect_failed = not self._was_connected
             failed = failed_paths(paths, self.address)
             self._log_session_failure(err, paths, failed)
+        except Exception as err:
+            error = f"unexpected {type(err).__name__}"
+            connect_failed = not self._was_connected
+            _LOGGER.exception("Unexpected error in the session with %s", self.address)
         else:
             failed = failed_paths(paths, self.address)
             self._log_route(paths)
@@ -500,7 +547,10 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
 
     @callback
     def _on_live(self, live: protocol.LiveWeight) -> None:
-        self.data.live_weight_kg = round(live.kg, 2)
+        weight = round(live.kg, 2)
+        if (weight, live.state) == (self.data.live_weight_kg, self.data.live_state):
+            return  # the scale repeats its value several times per second
+        self.data.live_weight_kg = weight
         self.data.live_state = live.state
         self.async_update_listeners()
 
@@ -517,15 +567,12 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
         timestamp = now
         if reading.history and reading.timestamp is not None:
             if EARLIEST_PLAUSIBLE_TS <= reading.timestamp <= now + 86_400:
-                timestamp = float(reading.timestamp)
+                # The scale clock may run ahead; nothing was measured in the future
+                timestamp = min(float(reading.timestamp), now)
             else:
                 _LOGGER.debug("Scale clock not set (%s), using now", reading.timestamp)
 
-        candidates = []
-        for person in self.profiles:
-            last = self.data.measurements.get(person.person_id)
-            reference = last.weight_kg if last else person.initial_weight_kg
-            candidates.append(Candidate(person.person_id, reference))
+        candidates = [Candidate(p.person_id, self.reference_kg(p)) for p in self.profiles]
         person = self.profile(match_person(reading.kg, candidates, self.tolerance_kg))
 
         previous = self.data.measurements.get(person.person_id) if person else self.data.unassigned
@@ -540,6 +587,7 @@ class LepulseScaleCoordinator(DataUpdateCoordinator[ScaleData]):
             measurement.body_timestamp = previous.body_timestamp or previous.timestamp
         if person is not None:
             self.data.measurements[person.person_id] = measurement
+            self._settled_initial[person.person_id] = person.initial_weight_kg
         else:
             self.data.unassigned = measurement
         self._store.async_delay_save(self._stored_payload, 1.0)

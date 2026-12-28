@@ -11,6 +11,7 @@ from typing import Any
 from homeassistant.components.sensor import (
     RestoreSensor,
     SensorDeviceClass,
+    SensorEntity,
     SensorEntityDescription,
     SensorStateClass,
 )
@@ -221,7 +222,7 @@ class LepulsePersonSensor(LepulsePersonEntity, RestoreSensor):
         return None
 
 
-class LiveWeightSensor(LepulseScaleEntity, RestoreSensor):
+class LiveWeightSensor(LepulseScaleEntity, SensorEntity):
     """Live weight while somebody stands on the scale (None otherwise)."""
 
     _attr_translation_key = "live_weight"

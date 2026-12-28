@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.1.5 - 2026-12-28
+
+Checked against Home Assistant 2026.12.4 and 2026.2.3.
+
+### Fixed
+
+* A weigh-in is no longer lost when the entry reloads within a second after it
+  (for example because a person was edited); pending data is written on unload.
+* A result is stored before it is acknowledged. A connection lost during the
+  acknowledgement no longer costs the weigh-in.
+* If a person's weight moved outside the tolerance, every new weigh-in stayed
+  unassigned. Changing the approximate weight in the profile now sets a new
+  reference until the next assigned weigh-in.
+* The user list sent to the scale starts with the current user, as in the vendor
+  app. With more than three persons the current user could be missing.
+* The UTC offset sent to the scale follows the time zone of Home Assistant, not
+  the one of the process.
+* Records from the scale memory with a time in the future are limited to now.
+* Outdated cached Bluetooth services are dropped when a characteristic is missing.
+* A damaged stored record no longer prevents the setup.
+* Editing a person rejects a name another person already has.
+* `connected` on the live weight sensor is only true while really connected.
+
+### Privacy
+
+* Removing the integration deletes the stored measurements.
+* Diagnostics redact the scale address inside error texts, and the sex.
+
+### Changed
+
+* No extra active Bluetooth scans: the integration only needs the plain
+  advertisement, newer Home Assistant versions scheduled active scans for it.
+* Repeated identical live values no longer update all entities.
+* Sensors have icons.
+* Tests use Home Assistant's own `pytest-homeassistant` on Python 3.14 and also
+  run weekly, so that breaking changes in a new release show up early.
+
 ## 0.1.4 - 2026-11-28
 
 ### Changed

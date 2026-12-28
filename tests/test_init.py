@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import patch
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lepulse_scale import protocol
 from custom_components.lepulse_scale.diagnostics import async_get_config_entry_diagnostics
+
+from .common import MockConfigEntry
+from .conftest import ADDRESS
 
 pytestmark = pytest.mark.usefixtures("skip_bluetooth", "no_ble_start")
 
@@ -107,3 +110,37 @@ async def test_diagnostics_show_scanner(hass: HomeAssistant, mock_entry: MockCon
         diag = await async_get_config_entry_diagnostics(hass, mock_entry)
     assert diag["last_source"] == "proxy-1"
     assert diag["last_scanner"] == "Display board (proxy-1)"
+
+
+async def test_reload_right_after_a_weigh_in_keeps_it_and_removal_deletes_it(
+    hass: HomeAssistant, mock_entry: MockConfigEntry, hass_storage: dict[str, Any]
+) -> None:
+    mock_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_entry.runtime_data.async_handle_reading(
+        protocol.Reading(1, 0, 90800, 72, 480), now=1_780_000_000.0
+    )
+    # The write is delayed by a second; the reload comes first
+    assert await hass.config_entries.async_reload(mock_entry.entry_id)
+    await hass.async_block_till_done()
+    assert [m.weight_kg for m in mock_entry.runtime_data.data.measurements.values()] == [90.8]
+
+    key = f"lepulse_scale.measurements.{mock_entry.entry_id}"
+    assert key in hass_storage
+    await hass.config_entries.async_remove(mock_entry.entry_id)
+    await hass.async_block_till_done()
+    assert key not in hass_storage
+
+
+async def test_diagnostics_hide_the_address_in_errors(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    mock_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_entry.runtime_data.data.last_session = {"error": f"connect failed: F4 - {ADDRESS}: x"}
+    diag = await async_get_config_entry_diagnostics(hass, mock_entry)
+    assert diag["last_session"]["error"] == "connect failed: F4 - **REDACTED**: x"
+    assert ADDRESS not in str(diag)
+    assert diag["persons"][0]["data"]["sex"] == "**REDACTED**"

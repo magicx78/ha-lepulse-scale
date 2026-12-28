@@ -9,7 +9,6 @@ from homeassistant.const import CONF_ADDRESS, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lepulse_scale.const import (
     CONF_BIRTH_YEAR,
@@ -23,6 +22,7 @@ from custom_components.lepulse_scale.const import (
     SUBENTRY_TYPE_PERSON,
 )
 
+from .common import MockConfigEntry
 from .conftest import ADDRESS, make_service_info
 
 pytestmark = pytest.mark.usefixtures("skip_bluetooth")
@@ -138,6 +138,11 @@ async def test_reconfigure_person(hass: HomeAssistant, mock_entry: MockConfigEnt
     subentry = next(iter(mock_entry.subentries.values()))
     result = await mock_entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
     assert result["step_id"] == "reconfigure"
+    # The name of another person is rejected, keeping the own one is fine
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {**PERSON, CONF_NAME: "sam"}
+    )
+    assert result["errors"] == {CONF_NAME: "name_exists"}
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {**PERSON, CONF_NAME: "Alex", CONF_HEIGHT: 186}
     )

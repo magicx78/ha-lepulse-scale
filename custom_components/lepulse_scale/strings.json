@@ -62,7 +62,7 @@
             "initial_weight": "Approximate weight"
           },
           "data_description": {
-            "initial_weight": "Only used until the first weigh-in of this person."
+            "initial_weight": "Reference for assigning weigh-ins. Afterwards the last assigned weigh-in counts; change this value to set a new reference, for example after a large weight change."
           }
         }
       },

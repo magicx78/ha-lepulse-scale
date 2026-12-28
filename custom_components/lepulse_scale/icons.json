@@ -1,0 +1,42 @@
+{
+  "entity": {
+    "sensor": {
+      "bmi": {
+        "default": "mdi:human-male-height"
+      },
+      "bmr": {
+        "default": "mdi:fire"
+      },
+      "body_fat": {
+        "default": "mdi:percent-outline"
+      },
+      "body_water": {
+        "default": "mdi:water-percent"
+      },
+      "bone_mass": {
+        "default": "mdi:bone"
+      },
+      "fat_free_mass": {
+        "default": "mdi:human"
+      },
+      "impedance": {
+        "default": "mdi:omega"
+      },
+      "live_weight": {
+        "default": "mdi:scale-bathroom"
+      },
+      "pulse": {
+        "default": "mdi:heart-pulse"
+      },
+      "skeletal_muscle_mass": {
+        "default": "mdi:arm-flex"
+      },
+      "unassigned_weight": {
+        "default": "mdi:account-question"
+      },
+      "weight": {
+        "default": "mdi:scale-bathroom"
+      }
+    }
+  }
+}

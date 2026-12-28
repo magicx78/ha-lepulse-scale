@@ -62,7 +62,7 @@
             "initial_weight": "Ungefähres Gewicht"
           },
           "data_description": {
-            "initial_weight": "Wird nur bis zur ersten Messung dieser Person verwendet."
+            "initial_weight": "Bezugswert für die Zuordnung. Danach zählt die letzte zugeordnete Messung. Ändere den Wert, um den Bezug neu zu setzen, zum Beispiel nach einer größeren Gewichtsänderung."
           }
         }
       },

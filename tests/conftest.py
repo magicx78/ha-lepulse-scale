@@ -11,7 +11,6 @@ from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.const import CONF_ADDRESS, CONF_NAME
 from homeassistant.core import HomeAssistant
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lepulse_scale.const import (
     CONF_BIRTH_YEAR,
@@ -27,6 +26,8 @@ from custom_components.lepulse_scale.const import (
     SEX_MALE,
     SUBENTRY_TYPE_PERSON,
 )
+
+from .common import MockConfigEntry
 
 ADDRESS = "AA:BB:CC:DD:EE:FF"
 

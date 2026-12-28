@@ -40,7 +40,7 @@
 | ❔ **Nicht zugeordnete Messungen** | Passt eine Messung zu niemandem, erscheint sie im Sensor „Letzte nicht zugeordnete Messung“. |
 | ⏱️ **Live-Gewicht** | Der Sensor „Live-Gewicht“ zeigt den Wert, während jemand auf der Waage steht. |
 | 💾 **Nichts geht verloren** | Werte überstehen Neustarts; in der Waage gespeicherte Messungen werden beim nächsten Verbinden nachgeholt. |
-| 🔒 **Lokal** | Alle Daten bleiben bei dir. Die Diagnose-Daten sind geschwärzt. |
+| 🔒 **Lokal** | Alle Daten bleiben bei dir. Die Diagnose-Daten sind geschwärzt, und beim Entfernen der Integration werden die gespeicherten Messungen gelöscht. |
 
 > [!WARNING]
 > **Die Fitdays-App muss geschlossen sein.** Solange die Hersteller-App mit der Waage verbunden ist, hält sie die Bluetooth-Verbindung, und die Waage ist für Home Assistant unsichtbar. Schließe die App (auch im Hintergrund), bevor du dich wiegst.
@@ -49,11 +49,11 @@
 
 ### 👨‍👩‍👧 Personen und Zuordnung
 
-Personen legst du als Unter-Einträge der Waage an (*Person hinzufügen*). Jede Messung wird der Person mit dem kleinsten Abstand zu ihrem Referenzgewicht zugeordnet. Referenz ist die letzte zugeordnete Messung, bei der allerersten das ungefähre Gewicht aus dem Profil. So folgt die Zuordnung auch langsamen Gewichtsänderungen.
+Personen legst du als Unter-Einträge der Waage an (*Person hinzufügen*). Jede Messung wird der Person mit dem kleinsten Abstand zu ihrem Referenzgewicht zugeordnet. Referenz ist die letzte zugeordnete Messung, bei der allerersten das ungefähre Gewicht aus dem Profil. Änderst du dieses später, zählt es bis zur nächsten zugeordneten Messung wieder als Referenz. So folgt die Zuordnung auch langsamen Gewichtsänderungen.
 
 **Beispiel:** Person A wiegt etwa 80 kg, Person B etwa 60 kg. Eine Messung mit 78,4 kg geht an Person A, eine mit 61,2 kg an Person B.
 
-- Die **Toleranz** (Standard ±8 kg) ist nur ein Sicherheitsnetz. Liegt eine Messung außerhalb, landet sie bei *Letzte nicht zugeordnete Messung*.
+- Die **Toleranz** (Standard ±8 kg) ist nur ein Sicherheitsnetz. Liegt eine Messung außerhalb, landet sie bei *Letzte nicht zugeordnete Messung*. Passiert das dauerhaft, etwa nach einer langen Pause mit größerer Gewichtsänderung, trage im Profil der Person das aktuelle ungefähre Gewicht ein.
 - Messungen **unter 20 kg** (Gegenstände, Haustiere) werden ignoriert.
 
 ### ⚖️ Sensoren je Person
@@ -84,7 +84,7 @@ Das Bluetooth-Protokoll wurde aus einem Mitschnitt der Hersteller-App mit einer 
 
 **Voraussetzungen**
 
-- Home Assistant **2026.2.0 oder neuer**
+- Home Assistant **2026.2.0 oder neuer** (getestet mit 2026.2.3 und 2026.12.4)
 - Ein Bluetooth-Adapter, den Home Assistant nutzen kann, oder ein **ESPHome-Bluetooth-Proxy** mit aktiven Verbindungen in Reichweite der Waage – die Integration muss sich mit der Waage verbinden, das Gewicht steht nicht im Funksignal
 - Eine Lepulse Lescale F4 (FI2016LB)
 
@@ -92,6 +92,8 @@ Das Bluetooth-Protokoll wurde aus einem Mitschnitt der Hersteller-App mit einer 
 > Die Waage braucht einen **aktiven (verbindungsfähigen)** Bluetooth-Proxy oder -Adapter in Reichweite. Manche Display-Boards, die als Proxy arbeiten, hören die Waage zwar, schaffen aber keine Verbindung. Dann hilft ein weiterer Proxy oder Adapter näher an der Waage. Sind mehrere verbindungsfähige Proxys in Reichweite, kommt jeder der Reihe nach an die Reihe (bis zu 8 Versuche); ein Proxy, der sich nie verbinden kann, sollte auf **passiv** gestellt werden. Die Diagnose zeigt Kandidaten, fehlgeschlagene Pfade und den genutzten Proxy der letzten Sitzung.
 
 ### Über HACS
+
+Ab Home Assistant 2026.11 heißt HACS dort **Marketplace** und ist fest eingebaut.
 
 [![Repository in HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=magicx78&repository=ha-lepulse-scale&category=integration)
 
