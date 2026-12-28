@@ -7,7 +7,7 @@ import logging
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
-from .coordinator import LepulseConfigEntry, LepulseScaleCoordinator
+from .coordinator import LepulseConfigEntry, LepulseScaleCoordinator, measurement_store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -27,7 +27,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: LepulseConfigEntry) -> b
 
 async def async_unload_entry(hass: HomeAssistant, entry: LepulseConfigEntry) -> bool:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        await entry.runtime_data.async_save()
+    return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: LepulseConfigEntry) -> None:
+    """Delete the stored measurements together with the entry (health data)."""
+    await measurement_store(hass, entry.entry_id).async_remove()
 
 
 async def _async_reload_on_update(hass: HomeAssistant, entry: LepulseConfigEntry) -> None:

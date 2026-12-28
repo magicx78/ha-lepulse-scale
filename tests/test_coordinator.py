@@ -15,7 +15,6 @@ from bleak.backends.device import BLEDevice
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lepulse_scale import protocol
 from custom_components.lepulse_scale.api import ScaleConnectionError, SessionResult
@@ -28,7 +27,8 @@ from custom_components.lepulse_scale.const import (
 from custom_components.lepulse_scale.coordinator import LepulseScaleCoordinator
 from custom_components.lepulse_scale.diagnostics import async_get_config_entry_diagnostics
 
-from .conftest import ADDRESS, make_service_info
+from .common import MockConfigEntry
+from .conftest import ADDRESS, make_service_info, person
 
 NOW = 1_780_000_000.0  # 2026-05-28
 
@@ -555,7 +555,7 @@ async def test_session_cancelled_while_connecting_ends_cleanly(
     coordinator.policy.session_started(0.0)
     task = asyncio.create_task(_run_session(coordinator, SessionResult(), script=hang))
     await started.wait()
-    assert coordinator.data.connected
+    assert not coordinator.data.connected  # only connecting so far
     assert coordinator.policy.in_progress  # guards against a parallel second session
 
     task.cancel()  # what unloading the entry does to its background tasks
@@ -769,3 +769,94 @@ async def test_connect_failure_marks_policy_but_failure_after_connect_does_not(
     assert not coordinator.policy._retry_open
     await _run_session(coordinator, SessionResult(), devices=[])  # no_connectable_path
     assert not coordinator.policy._retry_open
+
+
+async def test_future_scale_clock_is_limited_to_now(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    m = coordinator.async_handle_reading(reading(90.0, history=True, ts=int(NOW) + 3600), now=NOW)
+    assert m.timestamp == NOW
+
+
+async def test_current_user_is_first_and_never_cut_off(hass: HomeAssistant) -> None:
+    entry = MockConfigEntry(
+        domain="lepulse_scale",
+        data={"address": ADDRESS},
+        subentries_data=[
+            person(name, height, 1980, "male", weight)
+            for name, height, weight in (
+                ("A", 181, 95.0),
+                ("B", 182, 80.0),
+                ("C", 183, 65.0),
+                ("D", 184, 50.0),
+            )
+        ],
+    )
+    coordinator = await make(hass, entry)
+    coordinator.async_handle_reading(reading(50.5), now=NOW)
+    data = coordinator._user_data()
+    assert data.current.height_cm == 184
+    assert [u.height_cm for u in data.all_users] == [184, 181, 182, 183]
+
+
+async def test_changed_profile_weight_is_the_new_reference(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    alex = ids(coordinator)["Alex"]
+    coordinator.async_handle_reading(reading(90.0), now=NOW)
+    # After a long break the weight is outside the tolerance
+    assert coordinator.async_handle_reading(reading(75.0), now=NOW + 1).person_id is None
+    await coordinator.async_save()
+
+    sub = mock_entry.subentries[alex]
+    hass.config_entries.async_update_subentry(
+        mock_entry, sub, data={**sub.data, "initial_weight": 76.0}
+    )
+    for _ in range(2):  # the correction also survives a restart before the next weigh-in
+        coordinator = LepulseScaleCoordinator(hass, mock_entry)
+        await coordinator._async_setup()
+        await coordinator.async_save()
+    assert coordinator.data.measurements[alex].weight_kg == 90.0
+    assert coordinator.async_handle_reading(reading(75.0), now=NOW + 2).person_id == alex
+    # From here on the last weigh-in counts again
+    assert coordinator.reference_kg(coordinator.profile(alex)) == 75.0
+    await coordinator.async_save()
+
+
+async def test_damaged_record_does_not_block_setup(
+    hass: HomeAssistant, mock_entry: MockConfigEntry, caplog: pytest.LogCaptureFixture
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    people = ids(coordinator)
+    coordinator.async_handle_reading(reading(60.0), now=NOW)
+    payload = coordinator._stored_payload()
+    payload["measurements"][people["Alex"]] = {"timestamp": None}
+    payload["unassigned"] = "broken"
+    await coordinator._store.async_save(payload)
+    restored = LepulseScaleCoordinator(hass, mock_entry)
+    await restored._async_setup()
+    assert list(restored.data.measurements) == [people["Sam"]]
+    assert restored.data.unassigned is None
+    assert "damaged stored measurement" in caplog.text
+
+
+async def test_unexpected_error_is_recorded(
+    hass: HomeAssistant, mock_entry: MockConfigEntry, caplog: pytest.LogCaptureFixture
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    await _run_session(coordinator, RuntimeError("bug"))
+    assert coordinator.data.last_session["error"] == "unexpected RuntimeError"
+    assert not coordinator.policy.in_progress
+    assert "Unexpected error in the session" in caplog.text
+
+
+async def test_repeated_live_values_do_not_update_entities(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    coordinator = await make(hass, mock_entry)
+    with patch.object(coordinator, "async_update_listeners") as update:
+        for grams in (80_000, 80_000, 80_100):
+            coordinator._on_live(protocol.LiveWeight(1, 1, grams))
+    assert update.call_count == 2

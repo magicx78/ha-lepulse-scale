@@ -1,5 +1,8 @@
-pytest-homeassistant-custom-component
+# Python 3.14: Home Assistant's own test plugin, always the latest release
+pytest-homeassistant[bluetooth]; python_version >= "3.14"
+# Python 3.13: last Home Assistant for it (2026.2, the floor in hacs.json)
+pytest-homeassistant-custom-component; python_version < "3.14"
+aiousbwatcher; python_version < "3.14"
+pyserial; python_version < "3.14"
+serialx; python_version < "3.14"
 ruff==0.17.6
-aiousbwatcher
-pyserial
-serialx

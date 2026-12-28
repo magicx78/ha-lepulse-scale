@@ -6,7 +6,8 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 from bleak.backends.device import BLEDevice
-from bleak.exc import BleakError
+from bleak.exc import BleakCharacteristicNotFoundError, BleakError
+from homeassistant.core import HomeAssistant
 import pytest
 
 from custom_components.lepulse_scale import api, protocol
@@ -233,3 +234,40 @@ async def test_cancel_while_connecting_is_not_swallowed() -> None:
 
 def test_utc_offset_is_int() -> None:
     assert isinstance(api.utc_offset_minutes(), int)
+
+
+async def test_utc_offset_follows_home_assistant(hass: HomeAssistant) -> None:
+    await hass.config.async_set_time_zone("Asia/Kolkata")
+    assert api.utc_offset_minutes() == 330
+
+
+async def test_result_survives_a_link_lost_during_the_ack() -> None:
+    client = FakeClient([A3_FULL])
+    client.write_gatt_char = AsyncMock(side_effect=BleakError("link lost"))
+    result, _, readings = await run(client, None)
+    assert [r.impedance for r in readings] == [512]
+    assert result.got_result
+
+
+async def test_reading_is_handed_over_before_the_ack() -> None:
+    order: list[str] = []
+    client = FakeClient([A4])
+    client.write_gatt_char = AsyncMock(side_effect=lambda *a, **k: order.append("ack"))
+    with (
+        patch.object(api, "establish_connection", AsyncMock(return_value=client)),
+        patch.object(api, "IDLE_TIMEOUT", 0.1),
+    ):
+        await api.LepulseScaleClient(DEVICE.address).async_run_session(
+            DEVICE, user_data=None, on_live=print, on_reading=lambda _r: order.append("reading")
+        )
+    assert order == ["reading", "ack"]
+
+
+async def test_missing_characteristic_clears_the_service_cache() -> None:
+    client = FakeClient([])
+    client.start_notify = AsyncMock(side_effect=BleakCharacteristicNotFoundError(CHAR_LIVE_UUID))
+    client.clear_cache = AsyncMock()
+    with pytest.raises(api.ScaleConnectionError):
+        await run(client, None)
+    client.clear_cache.assert_awaited_once()
+    assert client.disconnected

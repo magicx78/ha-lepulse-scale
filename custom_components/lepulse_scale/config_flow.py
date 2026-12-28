@@ -252,6 +252,13 @@ def _clean_person(user_input: dict[str, Any]) -> dict[str, Any]:
 class PersonSubentryFlow(ConfigSubentryFlow):
     """Add or edit a person profile."""
 
+    def _name_taken(self, name: str, *, ignore: str | None = None) -> bool:
+        """Return True if another person of this scale has the name."""
+        return any(
+            sub.subentry_id != ignore and sub.data.get(CONF_NAME, "").casefold() == name.casefold()
+            for sub in self._get_entry().subentries.values()
+        )
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         """Create a person."""
         errors: dict[str, str] = {}
@@ -259,10 +266,7 @@ class PersonSubentryFlow(ConfigSubentryFlow):
             data = _clean_person(user_input)
             if not data[CONF_NAME]:
                 errors[CONF_NAME] = "name_required"
-            elif any(
-                sub.data.get(CONF_NAME, "").casefold() == data[CONF_NAME].casefold()
-                for sub in self._get_entry().subentries.values()
-            ):
+            elif self._name_taken(data[CONF_NAME]):
                 errors[CONF_NAME] = "name_exists"
             else:
                 return self.async_create_entry(title=data[CONF_NAME], data=data)
@@ -282,6 +286,8 @@ class PersonSubentryFlow(ConfigSubentryFlow):
             data = _clean_person(user_input)
             if not data[CONF_NAME]:
                 errors[CONF_NAME] = "name_required"
+            elif self._name_taken(data[CONF_NAME], ignore=subentry.subentry_id):
+                errors[CONF_NAME] = "name_exists"
             else:
                 return self.async_update_and_abort(
                     self._get_entry(), subentry, title=data[CONF_NAME], data=data

@@ -11,8 +11,9 @@ import time
 from bleak import BleakClient
 from bleak.backends.characteristic import BleakGATTCharacteristic
 from bleak.backends.device import BLEDevice
-from bleak.exc import BleakError
+from bleak.exc import BleakCharacteristicNotFoundError, BleakError
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
+from homeassistant.util import dt as dt_util
 
 from . import protocol
 from .const import (
@@ -60,8 +61,12 @@ class SessionResult:
 
 
 def utc_offset_minutes() -> int:
-    """Return the host's current UTC offset in minutes (DST aware)."""
-    return round(time.localtime().tm_gmtoff / 60)
+    """Return the current UTC offset of Home Assistant's time zone in minutes (DST aware).
+
+    The time zone of the process can differ from the configured one (containers).
+    """
+    offset = dt_util.now().utcoffset()
+    return round(offset.total_seconds() / 60) if offset else 0
 
 
 class LepulseScaleClient:
@@ -116,6 +121,9 @@ class LepulseScaleClient:
             await client.start_notify(CHAR_LIVE_UUID, _on_notify)
             await self._async_exchange(client, queue, result, user_data, on_live, on_reading)
         except (BleakError, TimeoutError) as err:
+            if isinstance(err, BleakCharacteristicNotFoundError):
+                # Outdated cached services would fail every later session as well
+                await client.clear_cache()
             if not result.readings:
                 raise ScaleConnectionError(f"session failed: {err}") from err
             _LOGGER.debug("Session ended with error after readings: %s", err)
@@ -177,7 +185,20 @@ class LepulseScaleClient:
                 _LOGGER.debug("Ignoring frame %s: %s", raw.hex(" "), err)
                 continue
 
+            if isinstance(message, protocol.Reading):
+                # Hand over before the ack: the scale deletes a stored record once it is
+                # acknowledged, and a link lost during the ack must not cost the result
+                key = (int(message.history), message.seq)
+                if key not in seen:
+                    seen.add(key)
+                    last_activity = loop.time()
+                    result.readings.append(message)
+                    on_reading(message)
+                    if not message.history:
+                        grace_deadline = loop.time() + RESULT_GRACE
+
             if protocol.needs_ack(message):
+                # Retransmissions are acknowledged again, the first ack may be lost
                 await _write(protocol.build_ack(sequencer.next(), message.seq))
 
             if isinstance(message, protocol.LiveWeight):
@@ -203,15 +224,7 @@ class LepulseScaleClient:
                         )
                     )
             elif isinstance(message, protocol.Reading):
-                key = (int(message.history), message.seq)
-                if key in seen:
-                    continue  # retransmission, already acked again above
-                seen.add(key)
-                last_activity = loop.time()
-                result.readings.append(message)
-                on_reading(message)
-                if not message.history:
-                    grace_deadline = loop.time() + RESULT_GRACE
+                pass  # handled above
             elif isinstance(message, protocol.ScaleAck):
                 _LOGGER.debug("Scale acked frame %s", message.acked_seq)
             else:
